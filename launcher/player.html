@@ -130,6 +130,13 @@
   var MAX_LEAD = 0.8;        // never schedule audio further ahead than this
   var REANCHOR = 0.25;       // after an underrun, restart audio this far ahead
   var MAX_DECODED = 8;       // decoded VideoFrames held at once (decoders have small pools)
+  // ?av=MS shifts the picture against the sound (positive = picture later), for audio
+  // paths whose delay the browser does not report. Remembered on this device.
+  var AV_SHIFT = 0;
+  try {
+    if (params.get("av") !== null) localStorage.setItem("bb_av", String(parseFloat(params.get("av")) || 0));
+    AV_SHIFT = (parseFloat(localStorage.getItem("bb_av")) || 0) / 1000;
+  } catch (e) { AV_SHIFT = (parseFloat(params.get("av")) || 0) / 1000; }
 
   function $(id) { return document.getElementById(id); }
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
@@ -202,7 +209,7 @@
     var now = audioCtx.currentTime;
     while (anchors.length > 1 && anchors[1].ctx <= now) anchors.shift();
     var a = anchors[0];
-    return a.media + (now - a.ctx) - (audioCtx.outputLatency || audioCtx.baseLatency || 0);
+    return a.media + (now - a.ctx) - (audioCtx.outputLatency || audioCtx.baseLatency || 0) - AV_SHIFT;
   }
   function mediaNow() {                 // seconds since the session's time 0, or null
     var a = audioClock();
@@ -659,7 +666,7 @@
   function fail(text) {
     var p = currentPos();
     stopLoops();
-    ui.playing = false; ui.busy = false; ui.pausedPos = p;
+    ui.playing = false; ui.busy = false; ui.pausedPos = p; ui.seekTarget = null;
     render();
     showMsg(text, [["Try again", function () { ensureAudio(); playAt(cur.src, cur.seekable ? ui.pausedPos : null); }], ["Library", toLibrary]]);
   }

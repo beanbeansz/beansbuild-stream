@@ -831,10 +831,18 @@ class Controller:
             return run.mjpeg
 
     def shutdown(self):
+        run = self.run
         try:
             self.stop(reason="server shutdown")
         except Exception:
             pass
+        if run:                     # daemon threads may not get to it before exit
+            try:
+                if run.proc:
+                    run.proc.wait(timeout=3)
+            except Exception:
+                pass
+            shutil.rmtree(run.segdir, ignore_errors=True)
 
 
 CTL = Controller()
