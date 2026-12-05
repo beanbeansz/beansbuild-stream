@@ -335,6 +335,8 @@ class Run:
         self.duration = info["duration"]
         if self.duration and not CFG.loop and self.offset >= self.duration:
             self.offset = 0.0
+        if self.duration is None and is_url(self.source):
+            self.offset = 0.0       # live stream: there is nothing to seek into
         if info["video"] is False:
             self._finish(1, "source has no video stream")
             return
@@ -720,6 +722,9 @@ class Controller:
         log(f"session {self.sid}: start {public_src(self.source)!r} at {self.offset:.1f}s")
 
     def play(self, key, t):
+        # local files probe in milliseconds (and are cached): know the duration
+        # up front so the very first status already says "seekable"
+        duration = probe(key)["duration"] if key is not None and not is_url(key) else None
         with self.lock:
             self._remember()
             if t is None:
@@ -727,7 +732,7 @@ class Controller:
                 t = max(0.0, saved - RESUME_REWIND) if saved > RESUME_REWIND else 0.0
             self.source = key
             self.offset = 0.0 if key is None else max(0.0, t)
-            self.duration = None
+            self.duration = duration
             self.hold_until = 0.0
             self.restarts.clear()
             self._start()
