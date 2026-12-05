@@ -1,406 +1,1361 @@
 #!/usr/bin/env python3
-"""BeansBuild launcher stream server.
-Implements Aaron's streaming design (2026-12-03): the video is decoded HERE, on the server (ffmpeg), never in the truck browser, and the truck page draws the picture onto a <canvas>. Audio travels on a completely separate path as raw PCM.
-Two video modes, both using plain HTTP polling, because field reports say the Tesla browser does not support multipart/x-mixed-replace or reliable WebSocket streaming:
-  H.264 mode (primary, what TeslaPlay does): the server transcodes to H.264 and serves 1-second Annex B segments; the player decodes them with WebCodecs and paints frames on the canvas. A real codec, so roughly 2-4 Mbps at 720p instead of MJPEG's ~11 Mbps.
-  JPEG mode (fallback): the player polls single JPEG frames from /frame.jpg and draws each one. Works everywhere, costs bandwidth.
-Endpoints:
-  /player     the canvas player page (also served from the launcher folder)
-  /status.json  {fps, width, height, seg_latest, decoding, viewers}
-  /seg?i=N    H.264 segment N (Annex B, starts with SPS/PPS + IDR)
-  /frame.jpg  latest JPEG frame
-  /frames     multipart frame stream (desktop browsers only)
-  /audio      chunked stream of raw PCM audio (s16le, 22050 Hz, mono)
-  /           plain-text status
+"""BeansBuild truck stream server, v3.
+
+The video is decoded HERE (ffmpeg), never in the truck browser. The truck page
+draws the picture on a <canvas>; audio travels on a separate raw-PCM path.
+Everything is plain HTTP request/response (short long-polls), because the
+Tesla browser has no multipart streaming and unreliable WebSocket.
+
+One ffmpeg process per session decodes the source once and writes two
+outputs: 1-second H.264 Annex B segments and s16le 22050 Hz mono PCM. Both
+start at media time 0, so audio byte N and video frame M share one clock.
+A second, small ffmpeg (H.264 segments -> JPEG) exists only while somebody
+polls /frame.jpg.
+
+Endpoints (all but /login need the token when --token is set):
+  /login?k=TOKEN        set the auth cookie, redirect to /player
+  /player               the player page (library + full-screen player)
+  /status.json          session, state, source, position, duration, viewers ...
+  /play?src=S&t=SEC     restart the session at source S, position SEC
+  /stop?t=SEC           pause: stop decoding now and remember the position
+  /api/library          JSON list of the --media folder
+  /thumb?src=S          JPEG poster for a library title
+  /seg?i=N&s=SESSION    H.264 segment N (long-polls ~2 s for the next one)
+  /audio                PCM stream (chunked), or /audio?poll=1 for polling
+  /frame.jpg            JPEG frame for the fallback player
+  /frames               multipart JPEG stream (desktop browsers only)
+  /                     plain-text status
+
 Usage:
   python3 stream_server.py [SOURCE] [--port 8377] [--fps 24]
-SOURCE is a video file path or an http(s) URL. With no SOURCE, a built-in test pattern with a tone is generated so the pipeline can be verified end to end. In production this runs on the Mac mini, decoding whatever source it is given (a file, a capture device, or a screen-grab feed).
-Requires: ffmpeg on PATH. Python standard library only.
+                           [--token T] [--media DIR] [--bind ADDR]
+Requires ffmpeg on PATH. Python standard library only.
 """
 import argparse
-import glob
+import atexit
+import hashlib
+import hmac
 import json
 import os
-import queue
+import re
+import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
+
 HERE = os.path.dirname(os.path.abspath(__file__))
+LAUNCHER_DIR = os.path.join(HERE, "..", "launcher")
 _local = os.path.join(HERE, "player.html")
-PLAYER_HTML = _local if os.path.exists(_local) else os.path.join(HERE, "..", "launcher", "player.html")
+PLAYER_HTML = _local if os.path.exists(_local) else os.path.join(LAUNCHER_DIR, "player.html")
+POSITIONS_FILE = os.path.join(HERE, "positions.json")
+THUMB_DIR = os.path.join(HERE, ".thumbs")
+
 WIDTH, HEIGHT = 1280, 720
 AUDIO_RATE = 22050
-class FrameHub:
-    def __init__(self):
-        self.cond = threading.Condition()
-        self.frame = None
-        self.seq = 0
-    def publish(self, jpeg):
-        with self.cond:
-            self.frame = jpeg
-            self.seq += 1
-            self.cond.notify_all()
-    def wait_next(self, last_seq, timeout=10.0):
-        with self.cond:
-            self.cond.wait_for(lambda: self.seq != last_seq, timeout=timeout)
-            return self.frame, self.seq
-class AudioHub:
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.clients = set()
-    def register(self):
-        q = queue.Queue(maxsize=64)
-        with self.lock:
-            self.clients.add(q)
-        return q
-    def unregister(self, q):
-        with self.lock:
-            self.clients.discard(q)
-    def publish(self, chunk):
-        with self.lock:
-            clients = list(self.clients)
-        for q in clients:
-            try:
-                q.put_nowait(chunk)
-            except queue.Full:
-                pass
-FRAMES = FrameHub()
-AUDIO = AudioHub()
-SOURCE_DESC = "test pattern"
-class SegmentHub:
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.dir = None
-        self.paths = {}
-        self.seen = set()
-        self.next_index = 0
-    def reset(self):
-        with self.lock:
-            self.dir = tempfile.mkdtemp(prefix="bbseg_")
-            self.paths = {}
-            self.seen = set()
-            self.next_index = 0
-        return self.dir
-    def scan(self):
-        with self.lock:
-            if not self.dir:
-                return -1
-            files = sorted(glob.glob(os.path.join(self.dir, "seg*.264")))
-            for f in files[:-1]:
-                if f not in self.seen:
-                    self.seen.add(f)
-                    self.paths[self.next_index] = f
-                    self.next_index += 1
-            if self.paths:
-                latest = max(self.paths)
-                for i in [i for i in self.paths if i < latest - 60]:
-                    try:
-                        os.unlink(self.paths[i])
-                    except OSError:
-                        pass
-                    del self.paths[i]
-                return latest
-            return -1
-    def latest(self):
-        with self.lock:
-            return max(self.paths) if self.paths else -1
-    def get(self, idx):
-        with self.lock:
-            path = self.paths.get(idx)
-        if not path:
-            return None
+BPS = AUDIO_RATE * 2            # PCM bytes per second (s16le mono)
+IDLE_GRACE = 15.0               # stop decoding this long after the last viewer
+AUDIO_DELAY = 1.5               # audio is released this far behind the encoder,
+                                # so the matching video segment is ready first
+AUDIO_PREROLL = 0.25            # burst sent to a new audio client
+AUDIO_KEEP = 20.0               # seconds of PCM kept for late/polling clients
+SEG_KEEP = 30                   # segments kept on disk
+RESUME_REWIND = 2.0             # resume this much before the saved position
+SAVE_EVERY = 5.0
+VIDEO_EXT = {".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".ts", ".m2ts",
+             ".mpg", ".mpeg", ".wmv", ".flv", ".3gp", ".ogv"}
+EXPOSED = "X-Session, X-Seg-Latest, X-Seg-Start, X-Seg-Frames, X-Stream-State, X-Audio-T, X-Audio-Next, X-Frame-T"
+
+
+class Config:
+    fps = 24
+    token = None
+    cookie = None
+    media = None
+    default_source = None       # canonical key of the CLI SOURCE (None = test pattern)
+    loop = False
+    bitrate = "4M"
+    origins = ()
+    encoder = "libx264"
+
+
+CFG = Config()
+
+
+def log(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def is_url(s):
+    return isinstance(s, str) and s.startswith(("http://", "https://"))
+
+
+# ---------------------------------------------------------------- sources
+
+class SourceError(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code = code
+
+
+def resolve_source(src):
+    """Map a client-supplied src to a canonical key: None (test pattern),
+    an http(s) URL, or the real path of a file inside --media (or the CLI
+    SOURCE). Anything else is refused: ffmpeg must not be pointed at
+    arbitrary paths by whoever holds the token."""
+    if src is None or src in ("", "test"):
+        return None
+    if is_url(src):
+        return src
+    if "\x00" in src:
+        raise SourceError(400, "bad src")
+    if CFG.media:
+        p = src if os.path.isabs(src) else os.path.join(CFG.media, src)
+        rp = os.path.realpath(p)
+        if rp.startswith(CFG.media + os.sep):
+            if os.path.isfile(rp):
+                return rp
+            raise SourceError(404, "no such title")
+    d = CFG.default_source
+    if d and not is_url(d) and os.path.realpath(src) == d:
+        return d
+    raise SourceError(403, "src must be a title in the media folder or an http(s) URL")
+
+
+def public_src(key):
+    """What clients see and send back to /play."""
+    if key is None:
+        return "test"
+    if not is_url(key) and CFG.media and key.startswith(CFG.media + os.sep):
+        return os.path.relpath(key, CFG.media)
+    return key
+
+
+def title_of(key):
+    if key is None:
+        return "Test pattern"
+    if is_url(key):
+        u = urlparse(key)
+        tail = os.path.basename(u.path.rstrip("/"))
+        return tail or u.netloc
+    name = os.path.splitext(os.path.basename(key))[0]
+    return re.sub(r"[._]+", " ", name).strip() or name
+
+
+_probe_cache = {}
+_probe_lock = threading.Lock()
+
+
+def probe(key):
+    """Duration and stream presence via `ffmpeg -i` (no ffprobe needed)."""
+    if key is None:
+        return {"duration": None, "audio": True, "video": True}
+    ck = key
+    if not is_url(key):
         try:
-            with open(path, "rb") as f:
-                return f.read()
+            st = os.stat(key)
         except OSError:
-            return None
-SEGMENTS = SegmentHub()
-IDLE_GRACE = 15.0
-class PumpSet:
-    def __init__(self):
+            return {"duration": None, "audio": None, "video": None}
+        ck = (key, st.st_mtime_ns, st.st_size)
+    with _probe_lock:
+        if ck in _probe_cache:
+            return _probe_cache[ck]
+    info = {"duration": None, "audio": None, "video": None}
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", key],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20)
+        out = r.stderr.decode("utf-8", "replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return info
+    m = re.search(r"Duration:\s*(\d+):(\d\d):(\d\d(?:\.\d+)?)", out)
+    if m:
+        info["duration"] = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    if "Stream #" in out:
+        info["audio"] = bool(re.search(r"Stream #[^\n]*: Audio:", out))
+        info["video"] = bool(re.search(r"Stream #[^\n]*: Video:", out))
+    with _probe_lock:
+        _probe_cache[ck] = info
+    return info
+
+
+def cached_duration(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    with _probe_lock:
+        info = _probe_cache.get((path, st.st_mtime_ns, st.st_size))
+    return info["duration"] if info else None
+
+
+# ---------------------------------------------------------------- positions
+
+class Positions:
+    """Saved position per source, persisted to positions.json."""
+
+    def __init__(self, path):
+        self.path = path
         self.lock = threading.Lock()
-        self.running = False
-        self.stop_event = threading.Event()
-        self.procs = []
-        self.frame_src = None
-        self.audio_src = None
-        self.fps = 24
-    def configure(self, frame_src, audio_src, fps):
-        self.frame_src, self.audio_src, self.fps = frame_src, audio_src, fps
-    def start(self):
+        self.data = {}
+        self.dirty = False
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                self.data = {k: v for k, v in d.items() if isinstance(v, dict)}
+        except (OSError, ValueError):
+            pass
+
+    def get(self, key):
         with self.lock:
-            if self.running:
-                return
-            self.running = True
-            self.stop_event = threading.Event()
-            self.procs = []
-            ev = self.stop_event
-            threading.Thread(target=frame_pump, args=(self.frame_src, self.fps, ev, self.procs), daemon=True).start()
-            threading.Thread(target=audio_pump, args=(self.audio_src, ev, self.procs), daemon=True).start()
-            threading.Thread(target=h264_pump, args=(self.frame_src, self.fps, ev, self.procs), daemon=True).start()
-        print("pumps started (a viewer connected)", flush=True)
-    def stop(self):
+            return dict(self.data.get(key or "test", {}))
+
+    def set(self, key, position, duration=None):
+        if key is None:
+            return
         with self.lock:
-            if not self.running:
+            e = self.data.setdefault(key, {})
+            e["position"] = round(max(0.0, float(position)), 2)
+            if duration:
+                e["duration"] = round(float(duration), 2)
+            e["updated"] = int(time.time())
+            self.dirty = True
+
+    def save(self):
+        with self.lock:
+            if not self.dirty:
                 return
-            self.running = False
-            self.stop_event.set()
-            procs = list(self.procs)
-        for p in procs:
+            body = json.dumps(self.data, indent=1, sort_keys=True)
+            self.dirty = False
+        tmp = self.path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(body)
+            os.replace(tmp, self.path)
+        except OSError as e:
+            log("could not save positions:", e)
+
+
+POS = Positions(POSITIONS_FILE)
+
+
+# ---------------------------------------------------------------- one session
+
+def detect_encoder():
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, timeout=15)
+        if b"h264_videotoolbox" in r.stdout:
+            return "h264_videotoolbox"
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return "libx264"
+
+
+def build_cmd(source, offset, segdir, encoder, with_audio):
+    fps = CFG.fps
+    cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+    if source is None:
+        # one lavfi input carrying both streams: a counter picture and a tone
+        # that beeps once a second, which makes A/V sync easy to judge
+        graph = (f"testsrc2=size={WIDTH}x{HEIGHT}:rate={fps}[out0];"
+                 "sine=frequency=440:beep_factor=4:sample_rate=44100,volume=0.25[out1]")
+        cmd += ["-re", "-f", "lavfi", "-i", graph]
+    else:
+        if is_url(source):
+            cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+        elif CFG.loop:
+            cmd += ["-stream_loop", "-1"]
+        if offset > 0:
+            cmd += ["-ss", f"{offset:.3f}"]
+        cmd += ["-re", "-i", source]
+    vf = (f"fps={fps}:start_time=0,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
+          f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p")
+    cmd += ["-map", "0:v:0", "-vf", vf]
+    if encoder == "h264_videotoolbox":
+        cmd += ["-c:v", "h264_videotoolbox", "-realtime", "1", "-allow_sw", "1",
+                "-profile:v", "main", "-bf", "0", "-b:v", CFG.bitrate]
+    else:
+        m = re.match(r"^(\d+(?:\.\d+)?)([kKmM]?)$", CFG.bitrate)
+        buf = f"{float(m.group(1)) * 2:g}{m.group(2)}" if m else CFG.bitrate
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+                "-profile:v", "main", "-bf", "0", "-crf", "23",
+                "-maxrate", CFG.bitrate, "-bufsize", buf,
+                "-keyint_min", str(fps), "-sc_threshold", "0"]
+    cmd += ["-g", str(fps), "-force_key_frames", "expr:gte(t,n_forced*1)",
+            "-bsf:v", "dump_extra=freq=keyframe,h264_metadata=aud=insert",
+            "-f", "segment", "-segment_time", "1", "-segment_time_delta", f"{0.5 / fps:.4f}",
+            "-segment_format", "h264", os.path.join(segdir, "seg%06d.264")]
+    if with_audio:
+        cmd += ["-map", "0:a:0", "-vn", "-af", "aresample=async=1:first_pts=0",
+                "-ar", str(AUDIO_RATE), "-ac", "1", "-c:a", "pcm_s16le",
+                "-f", "s16le", "-flush_packets", "1", "pipe:1"]
+    return cmd
+
+
+class Run:
+    """One decode session: one ffmpeg process, its segments and its PCM."""
+
+    def __init__(self, sid, source, offset):
+        self.sid = sid
+        self.source = source
+        self.offset = offset
+        self.cond = threading.Condition()
+        self.segdir = tempfile.mkdtemp(prefix="bbseg_")
+        self.segs = {}              # index -> (path, first_frame, nframes)
+        self.latest = -1
+        self.frames = 0
+        self.t_first = None         # wall time the first segment file appeared
+        self.abuf = bytearray()     # recent PCM; abuf[0] is stream byte abase
+        self.abase = 0
+        self.atotal = 0
+        self.aeof = False
+        self.proc = None
+        self.encoder = CFG.encoder
+        self.has_audio = True
+        self.duration = None
+        self.stopped = False        # killed on purpose (restart, idle, pause)
+        self.exited = False         # ffmpeg is gone, scanner may take the last file
+        self.finished = False       # exited and fully scanned
+        self.exit_code = None
+        self.error = None
+        self.mjpeg = None
+        self.started = time.time()
+        threading.Thread(target=self._supervise, daemon=True).start()
+
+    # -- lifecycle
+    def _supervise(self):
+        info = probe(self.source)
+        self.duration = info["duration"]
+        if self.duration and not CFG.loop and self.offset >= self.duration:
+            self.offset = 0.0
+        if self.duration is None and is_url(self.source):
+            self.offset = 0.0       # live stream: there is nothing to seek into
+        if info["video"] is False:
+            self._finish(1, "source has no video stream")
+            return
+        audio = info["audio"] is not False
+        variants = [(self.encoder, audio)]
+        if self.encoder != "libx264":
+            variants.append(("libx264", audio))
+        if audio and info["audio"] is None:
+            variants.append(("libx264", False))
+        scanner = threading.Thread(target=self._scan_loop, daemon=True)
+        scanner.start()
+        code, err = 1, None
+        for encoder, with_audio in variants:
+            if self.stopped:
+                break
+            self.encoder, self.has_audio = encoder, with_audio
+            errlog = os.path.join(self.segdir, "ffmpeg.log")
+            cmd = build_cmd(self.source, self.offset, self.segdir, encoder, with_audio)
             try:
-                p.kill()
+                with open(errlog, "wb") as ef:
+                    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=ef,
+                                            stdout=subprocess.PIPE if with_audio else subprocess.DEVNULL)
+            except OSError as e:
+                err = f"cannot start ffmpeg: {e}"
+                break
+            with self.cond:
+                self.proc = proc
+                self.abuf = bytearray()
+                self.abase = self.atotal = 0
+                self.aeof = False
+                if self.stopped:
+                    proc.kill()
+            pump = self._audio_loop if with_audio else self._silence_loop
+            at = threading.Thread(target=pump, args=(proc,), daemon=True)
+            at.start()
+            code = proc.wait()
+            at.join(timeout=5)
+            try:
+                with open(errlog, "rb") as ef:
+                    err = ef.read()[-500:].decode("utf-8", "replace").strip() or None
+            except OSError:
+                err = None
+            if self.stopped or code == 0:
+                break
+            time.sleep(0.15)        # let the scanner catch up before judging
+            if self.latest >= 0:
+                break
+            log(f"session {self.sid}: ffmpeg ({encoder}, audio={with_audio}) failed: {err}")
+        self.exited = True
+        scanner.join(timeout=10)
+        self._finish(code, err if code != 0 else None)
+
+    def _finish(self, code, err):
+        with self.cond:
+            self.exit_code = code
+            self.error = err
+            self.exited = self.finished = True
+            self.aeof = True
+            self.cond.notify_all()
+        if self.stopped:
+            shutil.rmtree(self.segdir, ignore_errors=True)
+        else:
+            CTL.on_run_finished(self)
+
+    def stop(self):
+        with self.cond:
+            if self.stopped:
+                return
+            self.stopped = True
+            proc = self.proc
+            finished = self.finished
+            self.cond.notify_all()
+        if self.mjpeg:
+            self.mjpeg.stop()
+        if proc:
+            try:
+                proc.kill()
             except OSError:
                 pass
-        print("pumps stopped (no viewers)", flush=True)
-PUMPS = PumpSet()
-_viewers = {"count": 0, "last_change": time.time()}
-_viewers_lock = threading.Lock()
-def viewer_joined():
-    with _viewers_lock:
-        _viewers["count"] += 1
-        _viewers["last_change"] = time.time()
-        first = _viewers["count"] == 1
-    if first:
-        PUMPS.start()
-def viewer_left():
-    with _viewers_lock:
-        _viewers["count"] = max(0, _viewers["count"] - 1)
-        _viewers["last_change"] = time.time()
-def watchdog():
-    while True:
-        time.sleep(2.0)
-        with _viewers_lock:
-            idle_for = time.time() - _viewers["last_change"]
-            count = _viewers["count"]
-        if count == 0 and idle_for > IDLE_GRACE:
-            PUMPS.stop()
-def frame_pump(source_args, fps, stop_event, procs):
-    cmd = (["ffmpeg", "-v", "error", "-nostdin"] + source_args + ["-vf", f"fps={fps},scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2", "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "pipe:1"])
-    while not stop_event.is_set():
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        procs.append(proc)
-        buf = b""
+        if finished:
+            shutil.rmtree(self.segdir, ignore_errors=True)
+
+    # -- video segments
+    def _scan_loop(self):
+        seen = set()
+        while True:
+            final = self.exited
+            try:
+                names = sorted(n for n in os.listdir(self.segdir)
+                               if n.startswith("seg") and n.endswith(".264"))
+            except OSError:
+                return
+            if names and self.t_first is None:
+                self.t_first = time.time()
+            # a segment is complete once ffmpeg has opened the next one
+            for n in (names if final else names[:-1]):
+                if n in seen:
+                    continue
+                seen.add(n)
+                path = os.path.join(self.segdir, n)
+                try:
+                    with open(path, "rb") as f:
+                        data = f.read()
+                    idx = int(n[3:-4])
+                except (OSError, ValueError):
+                    continue
+                nframes = data.count(b"\x00\x00\x01\x09")   # access unit delimiters
+                if not data:
+                    continue
+                with self.cond:
+                    self.segs[idx] = (path, self.frames, nframes)
+                    self.frames += nframes
+                    self.latest = max(self.latest, idx)
+                    old = [i for i in self.segs if i < self.latest - SEG_KEEP]
+                    for i in old:
+                        try:
+                            os.unlink(self.segs[i][0])
+                        except OSError:
+                            pass
+                        del self.segs[i]
+                    self.cond.notify_all()
+            if final or self.stopped:
+                return
+            time.sleep(0.05)
+
+    def get_seg(self, idx, wait=0.0):
+        """(bytes, first_frame, nframes) or None. Waits for the next segment."""
+        with self.cond:
+            if wait and idx not in self.segs and self.latest < idx <= self.latest + 2:
+                self.cond.wait_for(lambda: idx in self.segs or self.stopped or self.finished, timeout=wait)
+            ent = self.segs.get(idx)
+        if not ent:
+            return None
         try:
-            while not stop_event.is_set():
-                chunk = proc.stdout.read(65536)
+            with open(ent[0], "rb") as f:
+                return f.read(), ent[1], ent[2]
+        except OSError:
+            return None
+
+    # -- audio
+    def _audio_push(self, chunk):
+        with self.cond:
+            self.abuf += chunk
+            self.atotal += len(chunk)
+            excess = (len(self.abuf) - int(AUDIO_KEEP * BPS)) & ~1
+            if excess > 65536:
+                del self.abuf[:excess]
+                self.abase += excess
+            self.cond.notify_all()
+
+    def _audio_loop(self, proc):
+        try:
+            while True:
+                chunk = proc.stdout.read1(16384)
+                if not chunk:
+                    break
+                self._audio_push(chunk)
+        except (OSError, ValueError):
+            pass
+        with self.cond:
+            self.aeof = True
+            self.cond.notify_all()
+
+    def _silence_loop(self, proc):
+        """Source without audio: publish silence so clients keep a clock."""
+        while proc.poll() is None and not self.stopped:
+            if self.t_first:
+                want = int((time.time() - self.t_first) * AUDIO_RATE) * 2 - self.atotal
+                if want > 0:
+                    self._audio_push(bytes(min(want, BPS)))
+            time.sleep(0.05)
+        with self.cond:
+            self.aeof = True
+            self.cond.notify_all()
+
+    def audio_limit(self, delay):
+        """Bytes releasable to a client that wants `delay` s behind the encoder. Call with cond held."""
+        if self.aeof:
+            return self.atotal & ~1
+        return max(0, self.atotal - int(delay * AUDIO_RATE) * 2)
+
+    def audio_start(self, delay):
+        lim = self.audio_limit(delay)
+        return max(self.abase, lim - int(AUDIO_PREROLL * AUDIO_RATE) * 2, 0)
+
+    def audio_read(self, cursor, delay, wait, min_bytes=2048, max_bytes=BPS * 2):
+        """Return (bytes, new_cursor); bytes is None if the cursor fell out of the buffer."""
+        with self.cond:
+            self.cond.wait_for(lambda: self.stopped or self.audio_limit(delay) - cursor >= min_bytes
+                               or (self.aeof and self.audio_limit(delay) > cursor), timeout=wait)
+            if cursor < self.abase:
+                return None, cursor
+            lim = min(self.audio_limit(delay), cursor + max_bytes)
+            if lim <= cursor:
+                return b"", cursor
+            return bytes(self.abuf[cursor - self.abase:lim - self.abase]), lim
+
+    # -- clock
+    def elapsed(self):
+        return max(self.atotal / BPS, self.frames / CFG.fps)
+
+    def position(self):
+        p = self.offset + self.elapsed()
+        if self.duration:
+            p = p % self.duration if CFG.loop else min(p, self.duration)
+        return p
+
+
+class Mjpeg:
+    """JPEG fallback: re-encodes the session's own H.264 segments, so JPEG
+    frames carry the same timestamps as the segments. Lives only while
+    /frame.jpg (or /frames) is being requested."""
+
+    def __init__(self, run):
+        self.run = run
+        self.cond = threading.Condition()
+        self.frames = deque(maxlen=CFG.fps * 6)     # (ts_seconds, jpeg)
+        self.ledger = deque()                        # (first_frame, nframes) per fed segment
+        self.last_req = time.time()
+        self.dead = False
+        self.proc = subprocess.Popen(
+            ["ffmpeg", "-v", "error", "-nostdin", "-probesize", "32768", "-analyzeduration", "0",
+             "-flags", "low_delay", "-threads", "1", "-f", "h264", "-framerate", str(CFG.fps),
+             "-i", "pipe:0", "-r", str(CFG.fps), "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5",
+             "-threads", "1", "pipe:1"],     # single-threaded: no frame-delay, no reordering
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        threading.Thread(target=self._feed, daemon=True).start()
+        threading.Thread(target=self._read, daemon=True).start()
+        log(f"session {run.sid}: mjpeg pipeline started")
+
+    def stop(self):
+        if self.dead:
+            return
+        self.dead = True
+        try:
+            self.proc.kill()
+        except OSError:
+            pass
+        with self.cond:
+            self.cond.notify_all()
+        log(f"session {self.run.sid}: mjpeg pipeline stopped")
+
+    def _feed(self):
+        run = self.run
+        nxt = max(0, run.latest - 2)
+        try:
+            while not self.dead and not run.stopped:
+                got = run.get_seg(nxt, wait=1.0)
+                if got is None:
+                    if run.latest > nxt:          # pruned or skipped
+                        nxt = run.latest
+                    elif run.finished:
+                        break
+                    else:
+                        time.sleep(0.05)
+                    continue
+                data, first, n = got
+                self.ledger.append((first, n))
+                # a trailing delimiter lets the parser release the segment's last frame
+                self.proc.stdin.write(data + b"\x00\x00\x00\x01\x09\xf0")
+                self.proc.stdin.flush()
+                nxt += 1
+            self.proc.stdin.close()
+        except (OSError, ValueError):
+            pass
+
+    def _read(self):
+        buf = b""
+        cur, left = 0, 0
+        out = self.proc.stdout
+        try:
+            while not self.dead:
+                chunk = out.read1(262144)
                 if not chunk:
                     break
                 buf += chunk
                 while True:
-                    start = buf.find(b"\xff\xd8")
-                    end = buf.find(b"\xff\xd9", start + 2) if start >= 0 else -1
-                    if start < 0 or end < 0:
-                        if len(buf) > 4_000_000:
+                    a = buf.find(b"\xff\xd8")
+                    b = buf.find(b"\xff\xd9", a + 2) if a >= 0 else -1
+                    if a < 0 or b < 0:
+                        if len(buf) > 8_000_000:
                             buf = buf[-1024:]
                         break
-                    FRAMES.publish(buf[start:end + 2])
-                    buf = buf[end + 2:]
-        finally:
-            try:
-                proc.kill()
-            except OSError:
-                pass
-        if not stop_event.is_set():
-            time.sleep(1.0)
-def h264_pump(source_args, fps, stop_event, procs):
-    segdir = SEGMENTS.reset()
-    pattern = os.path.join(segdir, "seg%06d.264")
-    cmd = (["ffmpeg", "-v", "error", "-nostdin"] + source_args + ["-vf", f"fps={fps},scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2", "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-g", str(fps), "-keyint_min", str(fps), "-sc_threshold", "0", "-x264-params", "aud=1", "-bsf:v", "dump_extra=freq=keyframe", "-f", "segment", "-segment_time", "1", "-segment_format", "h264", pattern])
-    while not stop_event.is_set():
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        procs.append(proc)
-        try:
-            while not stop_event.is_set():
-                if proc.poll() is not None:
+                    jpeg, buf = buf[a:b + 2], buf[b + 2:]
+                    while left <= 0 and self.ledger:
+                        cur, left = self.ledger.popleft()
+                    with self.cond:
+                        self.frames.append((cur / CFG.fps, jpeg))
+                        self.cond.notify_all()
+                    cur += 1
+                    left -= 1
+        except (OSError, ValueError):
+            pass
+        self.dead = True
+
+    def pick(self, t):
+        """Newest frame at or before media time t (or the oldest we have)."""
+        with self.cond:
+            best = None
+            for f in self.frames:
+                if f[0] <= t:
+                    best = f
+                else:
                     break
-                SEGMENTS.scan()
-                time.sleep(0.3)
-        finally:
-            try:
-                proc.kill()
-            except OSError:
-                pass
-        if not stop_event.is_set():
-            segdir = SEGMENTS.reset()
-            pattern = os.path.join(segdir, "seg%06d.264")
-            cmd[-1] = pattern
+            if best is None and self.frames:
+                best = self.frames[0]
+            return best
+
+
+# ---------------------------------------------------------------- controller
+
+class Controller:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.run = None
+        self.sid = 0
+        self.source = None
+        self.offset = 0.0
+        self.rest_state = "idle"    # state while no ffmpeg is running
+        self.error = None
+        self.duration = None
+        self.last_activity = 0.0
+        self.hold_until = 0.0
+        self.clients = {}
+        self.restarts = deque(maxlen=4)
+
+    # -- state
+    def state(self):
+        run = self.run
+        if run is None or run.finished:
+            return self.rest_state
+        return "playing" if run.latest >= 0 else "starting"
+
+    def decoding(self):
+        run = self.run
+        return bool(run and not run.finished)
+
+    def position(self):
+        run = self.run
+        if run and not run.stopped and (run.latest >= 0 or run.atotal):
+            if run.finished and self.rest_state == "ended":
+                return 0.0
+            return run.position()
+        return self.offset
+
+    def viewers(self):
+        now = time.time()
+        with self.lock:
+            return sum(1 for t in self.clients.values() if now - t < 5.0)
+
+    def status(self):
+        with self.lock:
+            run = self.run
+            dur = (run.duration if run else None) or self.duration
+            return {
+                "version": 3, "session": self.sid, "state": self.state(),
+                "decoding": self.decoding(), "viewers": self.viewers(),
+                "source": public_src(self.source), "title": title_of(self.source),
+                "position": round(self.position(), 2),
+                "offset": round(run.offset if run else self.offset, 3),
+                "duration": round(dur, 2) if dur else None,
+                "seekable": bool(dur) and self.source is not None,
+                "loop": bool(CFG.loop and self.source is not None and not is_url(self.source)),
+                "fps": CFG.fps, "width": WIDTH, "height": HEIGHT,
+                "seg_latest": run.latest if run else -1,
+                "audio_rate": AUDIO_RATE, "audio_delay": AUDIO_DELAY,
+                "has_audio": run.has_audio if run else None,
+                "encoder": run.encoder if run else CFG.encoder,
+                "mjpeg": bool(run and run.mjpeg and not run.mjpeg.dead),
+                "error": self.error,
+            }
+
+    # -- transitions
+    def _start(self):
+        """Start a new session at self.source/self.offset. Lock held."""
+        if self.run:
+            self.run.stop()
+        self.sid += 1
+        self.error = None
+        self.rest_state = "idle"
+        self.last_activity = time.time()
+        self.run = Run(self.sid, self.source, self.offset)
+        log(f"session {self.sid}: start {public_src(self.source)!r} at {self.offset:.1f}s")
+
+    def play(self, key, t):
+        # local files probe in milliseconds (and are cached): know the duration
+        # up front so the very first status already says "seekable"
+        duration = probe(key)["duration"] if key is not None and not is_url(key) else None
+        with self.lock:
+            self._remember()
+            if t is None:
+                saved = POS.get(key).get("position", 0.0) if key is not None else 0.0
+                t = max(0.0, saved - RESUME_REWIND) if saved > RESUME_REWIND else 0.0
+            self.source = key
+            self.offset = 0.0 if key is None else max(0.0, t)
+            self.duration = duration
+            self.hold_until = 0.0
+            self.restarts.clear()
+            self._start()
+
+    def _remember(self):
+        """Fold the running session's progress into offset + positions. Lock held."""
+        run = self.run
+        if run and not run.stopped and not run.finished and run.latest >= 0:
+            self.offset = run.position()
+            self.duration = run.duration or self.duration
+            POS.set(self.source, self.offset, run.duration)
+
+    def stop(self, t=None, reason="stopped"):
+        with self.lock:
+            self._remember()
+            run, self.run = self.run, None
+            if run:
+                self.duration = run.duration or self.duration
+                run.stop()
+                log(f"session {run.sid}: {reason} at {self.offset:.1f}s")
+            if t is not None and self.source is not None and self.rest_state != "ended":
+                self.offset = max(0.0, t)
+                POS.set(self.source, self.offset, self.duration)
+        POS.save()
+
+    def touch(self, cid, autostart=True):
+        """Record viewer activity; start decoding if a viewer shows up while idle."""
+        now = time.time()
+        with self.lock:
+            self.last_activity = now
+            if cid:
+                self.clients[cid] = now
+                if len(self.clients) > 200:
+                    self.clients = {c: t for c, t in self.clients.items() if now - t < 60}
+            if (autostart and self.run is None and self.rest_state == "idle"
+                    and now >= self.hold_until):
+                self._start()
+            return self.run
+
+    def on_run_finished(self, run):
+        with self.lock:
+            if run is not self.run or run.stopped:
+                return
+            if run.exit_code == 0:
+                self.rest_state = "ended"
+                self.offset = 0.0
+                self.duration = run.duration
+                POS.set(self.source, 0.0, run.duration)
+                log(f"session {run.sid}: reached the end")
+            else:
+                now = time.time()
+                recent = [x for x in self.restarts if now - x < 60]
+                if run.latest >= 0 and now - run.started > 10 and len(recent) < 3:
+                    # died mid-stream (network source dropped?): pick up where it was
+                    self.restarts.append(now)
+                    self.offset = run.position()
+                    log(f"session {run.sid}: ffmpeg died ({run.error}); restarting")
+                    self._start()
+                    return
+                self.rest_state = "error"
+                self.error = run.error or f"ffmpeg exited with code {run.exit_code}"
+                if run.latest >= 0:
+                    self.offset = run.position()
+                log(f"session {run.sid}: error: {self.error}")
+        POS.save()
+
+    def housekeeping(self):
+        last_save = 0.0
+        while True:
             time.sleep(1.0)
-def audio_pump(source_args, stop_event, procs):
-    cmd = (["ffmpeg", "-v", "error", "-nostdin"] + source_args + ["-vn", "-f", "s16le", "-acodec", "pcm_s16le", "-ar", str(AUDIO_RATE), "-ac", "1", "pipe:1"])
-    while not stop_event.is_set():
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        procs.append(proc)
+            now = time.time()
+            with self.lock:
+                run = self.run
+                idle = now - self.last_activity > IDLE_GRACE
+                mj = run.mjpeg if run else None
+                if mj and (mj.dead or now - mj.last_req > IDLE_GRACE):
+                    mj.stop()
+                    run.mjpeg = None
+            if run and idle:
+                self.stop(reason="idle stop (no viewers)")
+            elif run and not run.finished and run.latest >= 0 and now - last_save >= SAVE_EVERY:
+                last_save = now
+                POS.set(self.source, run.position(), run.duration)
+                POS.save()
+
+    def mjpeg_for(self, run):
+        with self.lock:
+            if run.stopped:
+                return None
+            if run.mjpeg is None or run.mjpeg.dead:
+                try:
+                    run.mjpeg = Mjpeg(run)
+                except OSError:
+                    return None
+            run.mjpeg.last_req = time.time()
+            return run.mjpeg
+
+    def shutdown(self):
+        run = self.run
         try:
-            while not stop_event.is_set():
-                chunk = proc.stdout.read(4096)
-                if not chunk:
-                    break
-                AUDIO.publish(chunk)
-        finally:
+            self.stop(reason="server shutdown")
+        except Exception:
+            pass
+        if run:                     # daemon threads may not get to it before exit
             try:
-                proc.kill()
-            except OSError:
+                if run.proc:
+                    run.proc.wait(timeout=3)
+            except Exception:
                 pass
-        if not stop_event.is_set():
-            time.sleep(1.0)
+            shutil.rmtree(run.segdir, ignore_errors=True)
+
+
+CTL = Controller()
+
+
+# ---------------------------------------------------------------- library
+
+def list_library():
+    items = []
+    if CFG.media:
+        for root, dirs, files in os.walk(CFG.media):
+            rel_root = os.path.relpath(root, CFG.media)
+            depth = 0 if rel_root == "." else rel_root.count(os.sep) + 1
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".")) if depth < 4 else []
+            for fn in sorted(files, key=str.lower):
+                if fn.startswith(".") or os.path.splitext(fn)[1].lower() not in VIDEO_EXT:
+                    continue
+                path = os.path.realpath(os.path.join(root, fn))
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                saved = POS.get(path)
+                items.append({
+                    "name": title_of(path),
+                    "src": os.path.relpath(os.path.join(root, fn), CFG.media),
+                    "folder": "" if rel_root == "." else rel_root,
+                    "size": st.st_size, "mtime": int(st.st_mtime),
+                    "position": saved.get("position", 0.0),
+                    "duration": saved.get("duration") or cached_duration(path),
+                    "updated": saved.get("updated", 0),
+                })
+        missing = [os.path.join(CFG.media, i["src"]) for i in items if not i["duration"]]
+        if missing:
+            _probe_in_background(missing)
+    return {"media": bool(CFG.media), "items": items, "now": CTL.status()}
+
+
+_bg_probe = {"busy": False}
+
+
+def _probe_in_background(paths):
+    """Fill in durations so the next library listing can show them."""
+    if _bg_probe["busy"]:
+        return
+    _bg_probe["busy"] = True
+
+    def work():
+        try:
+            for p in paths[:500]:
+                probe(os.path.realpath(p))
+        finally:
+            _bg_probe["busy"] = False
+    threading.Thread(target=work, daemon=True).start()
+
+
+_thumb_sem = threading.Semaphore(2)
+
+
+def make_thumb(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    name = hashlib.sha1(f"{path}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest() + ".jpg"
+    cached = os.path.join(THUMB_DIR, name)
+    try:
+        with open(cached, "rb") as f:
+            return f.read()
+    except OSError:
+        pass
+    with _thumb_sem:
+        dur = probe(path)["duration"]
+        for ss in ([dur * 0.1] if dur else [10.0]) + [0.0]:
+            try:
+                r = subprocess.run(
+                    ["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{ss:.2f}", "-i", path,
+                     "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "5", "-f", "mjpeg", "pipe:1"],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            if r.returncode == 0 and r.stdout.startswith(b"\xff\xd8"):
+                try:
+                    os.makedirs(THUMB_DIR, exist_ok=True)
+                    with open(cached + ".tmp", "wb") as f:
+                        f.write(r.stdout)
+                    os.replace(cached + ".tmp", cached)
+                except OSError:
+                    pass
+                return r.stdout
+    return None
+
+
+# ---------------------------------------------------------------- HTTP
+
+LOGIN_PAGE = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BeansBuild Stream</title>
+<body style="margin:0;background:#0b0b0c;color:#f5f5f4;font-family:-apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh">
+<form action="/login" method="get" style="display:flex;flex-direction:column;gap:16px;width:min(520px,90vw)">
+<div style="font-size:28px;font-weight:600">BeansBuild Stream</div>
+<div style="color:#a1a1aa;font-size:17px">__MSG__</div>
+<input name="k" type="password" placeholder="Access token" autocomplete="off" autocapitalize="off" style="font-size:22px;padding:16px;border-radius:12px;border:1px solid #3f3f46;background:#18181b;color:#fff">
+<button style="font-size:22px;font-weight:600;padding:16px;border-radius:12px;border:0;background:#e11d48;color:#fff">Unlock</button>
+</form></body>"""
+
+_auth_fails = deque(maxlen=64)
+_auth_lock = threading.Lock()
+
+
+def _auth_failed():
+    with _auth_lock:
+        _auth_fails.append(time.time())
+
+
+def _auth_throttled():
+    now = time.time()
+    with _auth_lock:
+        return sum(1 for t in _auth_fails if now - t < 60) >= 30
+
+
+def _qfloat(q, name, default=None):
+    try:
+        v = float(q[name][0])
+        return v if v == v and abs(v) != float("inf") else default
+    except (KeyError, ValueError, IndexError):
+        return default
+
+
+def _qint(q, name, default=None):
+    try:
+        return int(q[name][0])
+    except (KeyError, ValueError, IndexError):
+        return default
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    server_version = "BeansStream/3"
+    timeout = 30                 # socket timeout: dead peers and stuck writes end here
+
     def log_message(self, *args):
         pass
+
     def do_GET(self):
+        try:
+            self._route()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout, TimeoutError):
+            self.close_connection = True
+
+    # -- helpers
+    def _send(self, code, body=b"", ctype="text/plain; charset=utf-8", headers=None, cache="no-store"):
+        """Every response carries Content-Length, so errors never break keep-alive."""
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        if code != 204:
+            self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self._cors()
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def _json(self, code, obj, headers=None):
+        self._send(code, json.dumps(obj), "application/json", headers)
+
+    def _cors(self):
+        origin = self.headers.get("Origin")
+        if origin and origin in CFG.origins:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Credentials", "true")
+            self.send_header("Access-Control-Expose-Headers", EXPOSED)
+            self.send_header("Vary", "Origin")
+
+    def _wants_html(self):
+        return "text/html" in (self.headers.get("Accept") or "")
+
+    def _authed(self, q):
+        if not CFG.token:
+            return True
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            name, _, val = part.strip().partition("=")
+            if name == "bb_auth" and hmac.compare_digest(val.encode(), CFG.cookie.encode()):
+                return True
+        k = q.get("k", [None])[0]
+        if k is not None:
+            if hmac.compare_digest(k.encode(), CFG.token.encode()):
+                return True
+            _auth_failed()
+        return False
+
+    def _state_headers(self, run):
+        return {"X-Session": str(CTL.sid), "X-Seg-Latest": str(run.latest if run else -1),
+                "X-Stream-State": CTL.state()}
+
+    def _stale(self, q):
+        """True (and a 409 sent) when the client talks about an old session."""
+        s = _qint(q, "s")
+        if s is not None and s != CTL.sid:
+            self._send(409, "stale session", headers=self._state_headers(CTL.run))
+            return True
+        return False
+
+    # -- routing
+    def _route(self):
         parsed = urlparse(self.path)
         path = parsed.path
-        if path == "/frames":
-            self._frames()
+        q = parse_qs(parsed.query)
+        if path == "/login":
+            return self._login(q)
+        if not self._authed(q):
+            if _auth_throttled():
+                return self._send(429, "too many attempts, wait a minute")
+            if self._wants_html():
+                return self._send(401, LOGIN_PAGE.replace("__MSG__", "Enter the access token to continue."),
+                                  "text/html; charset=utf-8")
+            return self._send(401, "unauthorized: open /login?k=TOKEN first")
+        cid = (q.get("c", [""])[0] or self.client_address[0])[:32]
+        if path == "/seg":
+            self._seg(q, cid)
         elif path == "/audio":
-            self._audio()
-        elif path == "/player":
-            self._file(PLAYER_HTML, "text/html; charset=utf-8")
+            self._audio(q, cid)
         elif path == "/frame.jpg":
-            self._frame_jpg()
-        elif path == "/seg":
-            self._seg(parse_qs(parsed.query))
+            self._frame_jpg(q, cid)
         elif path == "/status.json":
-            self._status_json()
+            self._json(200, CTL.status())
+        elif path == "/play":
+            self._play(q, cid)
+        elif path == "/stop":
+            self._stop(q)
+        elif path == "/api/library":
+            self._json(200, list_library())
+        elif path == "/thumb":
+            self._thumb(q)
+        elif path in ("/player", "/launcher/player.html"):
+            self._file(PLAYER_HTML)
+        elif path in ("/launcher", "/launcher/", "/launcher/index.html"):
+            self._file(os.path.join(LAUNCHER_DIR, "index.html"))
+        elif path == "/frames":
+            self._frames(cid)
         elif path == "/":
-            body = (f"beansbuild stream server\nsource: {SOURCE_DESC}\nframe seq: {FRAMES.seq}\ndecoding: {'on' if PUMPS.running else 'idle (starts when a viewer connects)'}\nviewers: {_viewers['count']}\nendpoints: /player /status.json /seg /frame.jpg /frames /audio\n").encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            if self._wants_html():
+                return self._send(302, headers={"Location": "/player"})
+            s = CTL.status()
+            self._send(200, (
+                "beansbuild stream server v3\n"
+                f"source: {s['source']}\nstate: {s['state']}\nsession: {s['session']}\n"
+                f"position: {s['position']}\nduration: {s['duration']}\n"
+                f"decoding: {'on' if s['decoding'] else 'idle (starts when a viewer connects)'}\n"
+                f"viewers: {s['viewers']}\nencoder: {s['encoder']}\n"
+                "endpoints: /player /status.json /play /stop /api/library /thumb /seg /frame.jpg /frames /audio /login\n"))
         else:
-            self.send_error(404)
-    def _frame_jpg(self):
-        viewer_joined()
-        try:
-            frame = FRAMES.frame
-            if frame is None:
-                _, _ = FRAMES.wait_next(FRAMES.seq, timeout=3.0)
-                frame = FRAMES.frame
-            if frame is None:
-                self.send_error(503)
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", "image/jpeg")
-            self.send_header("Content-Length", str(len(frame)))
-            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
-            self.send_header("Pragma", "no-cache")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            self.wfile.write(frame)
-        finally:
-            viewer_left()
-    def _seg(self, query):
-        viewer_joined()
-        try:
-            try:
-                idx = int(query.get("i", ["-1"])[0])
-            except ValueError:
-                self.send_error(400)
-                return
-            SEGMENTS.scan()
-            data = SEGMENTS.get(idx)
-            if data is None:
-                self.send_error(404)
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", "video/h264")
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            self.wfile.write(data)
-        finally:
-            viewer_left()
-    def _status_json(self):
-        SEGMENTS.scan()
-        body = json.dumps({"fps": PUMPS.fps, "width": WIDTH, "height": HEIGHT, "seg_latest": SEGMENTS.latest(), "decoding": PUMPS.running, "viewers": _viewers["count"], "source": SOURCE_DESC}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.end_headers()
-        self.wfile.write(body)
-    def _file(self, path, ctype):
+            self._send(404, "not found")
+
+    def _login(self, q):
+        k = q.get("k", [""])[0]
+        if CFG.token:
+            if _auth_throttled():
+                return self._send(429, "too many attempts, wait a minute")
+            if not hmac.compare_digest(k.encode(), CFG.token.encode()):
+                if k:
+                    _auth_failed()
+                msg = "That token is not right. Try again." if k else "Enter the access token to continue."
+                return self._send(401, LOGIN_PAGE.replace("__MSG__", msg), "text/html; charset=utf-8")
+        nxt = q.get("next", ["/player"])[0]
+        if not nxt.startswith("/") or nxt.startswith("//") or "\\" in nxt or "\r" in nxt or "\n" in nxt:
+            nxt = "/player"
+        headers = {"Location": nxt}
+        if CFG.token:
+            secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""
+            headers["Set-Cookie"] = (f"bb_auth={CFG.cookie}; Path=/; Max-Age=315360000; "
+                                     f"HttpOnly; SameSite=Lax{secure}")
+        self._send(302, headers=headers)
+
+    def _file(self, path):
         try:
             with open(path, "rb") as f:
                 body = f.read()
         except OSError:
-            self.send_error(404)
+            return self._send(404, "not found")
+        self._send(200, body, "text/html; charset=utf-8", cache="no-cache")
+
+    # -- control
+    def _play(self, q, cid):
+        try:
+            key = resolve_source(q["src"][0]) if "src" in q else CTL.source
+        except SourceError as e:
+            return self._json(e.code, {"error": str(e)})
+        t = _qfloat(q, "t")
+        CTL.play(key, t)
+        CTL.touch(cid, autostart=False)
+        self._json(200, CTL.status())
+
+    def _stop(self, q):
+        t = _qfloat(q, "t")
+        if CTL.viewers() <= 1:
+            with CTL.lock:
+                CTL.hold_until = time.time() + 3.0   # in-flight polls must not restart it
+                if CTL.rest_state != "ended":
+                    CTL.rest_state = "idle"
+            CTL.stop(t, reason="paused")
+        self._json(200, CTL.status())
+
+    def _thumb(self, q):
+        try:
+            key = resolve_source(q.get("src", [""])[0])
+        except SourceError as e:
+            return self._send(e.code, str(e))
+        data = make_thumb(key) if key and not is_url(key) else None
+        if not data:
+            return self._send(404, "no thumbnail")
+        self._send(200, data, "image/jpeg", cache="private, max-age=86400")
+
+    # -- media
+    def _seg(self, q, cid):
+        idx = _qint(q, "i")
+        if idx is None:
+            return self._send(400, "bad index")
+        run = CTL.touch(cid)
+        if self._stale(q):
             return
+        got = run.get_seg(idx, wait=2.0) if run else None
+        if run and run.stopped:
+            return self._send(409, "stale session", headers=self._state_headers(CTL.run))
+        headers = self._state_headers(run)
+        if got is None:
+            return self._send(404, "no such segment (yet)", headers=headers)
+        data, first, n = got
+        headers["X-Seg-Start"] = f"{first / CFG.fps:.6f}"
+        headers["X-Seg-Frames"] = str(n)
+        self._send(200, data, "video/h264", headers)
+
+    def _audio(self, q, cid):
+        run = CTL.touch(cid)
+        if self._stale(q):
+            return
+        if run is None:
+            return self._send(404, "not playing", headers=self._state_headers(None))
+        delay = min(8.0, max(0.3, _qfloat(q, "d", AUDIO_DELAY)))
+        if "poll" in q:
+            return self._audio_poll(q, cid, run, delay)
+        with run.cond:
+            cursor = run.audio_start(delay)
         self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Audio-T", f"{cursor / BPS:.6f}")
+        self.send_header("X-Session", str(run.sid))
+        self._cors()
         self.end_headers()
-        self.wfile.write(body)
-    def _frames(self):
-        viewer_joined()
-        try:
-            self.send_response(200)
-            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
-            self.send_header("Cache-Control", "no-cache")
-            self.end_headers()
-            last = 0
-            while True:
-                frame, last = FRAMES.wait_next(last)
-                if frame is None:
-                    continue
-                self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(frame)).encode() + b"\r\n\r\n")
-                self.wfile.write(frame)
-                self.wfile.write(b"\r\n")
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        finally:
-            viewer_left()
-    def _audio(self):
-        viewer_joined()
-        q = AUDIO.register()
-        try:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("Transfer-Encoding", "chunked")
-            self.end_headers()
-            while True:
-                try:
-                    chunk = q.get(timeout=15)
-                except queue.Empty:
-                    chunk = b"\x00" * 4096
-                self.wfile.write(b"%x\r\n" % len(chunk))
-                self.wfile.write(chunk)
-                self.wfile.write(b"\r\n")
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        finally:
-            AUDIO.unregister(q)
-            viewer_left()
+        self.wfile.flush()
+        while True:
+            chunk, cursor = run.audio_read(cursor, delay, wait=1.0)
+            CTL.touch(cid, autostart=False)
+            if chunk is None:
+                break                       # client fell too far behind: let it reconnect
+            if chunk:
+                self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n")
+                self.wfile.flush()
+            elif run.stopped or (run.aeof and cursor >= run.atotal & ~1):
+                break
+        self.wfile.write(b"0\r\n\r\n")      # clean end, the connection stays usable
+
+    def _audio_poll(self, q, cid, run, delay):
+        cursor = _qint(q, "from")
+        with run.cond:
+            if cursor is None or cursor < run.abase or cursor > run.atotal or cursor & 1:
+                cursor = run.audio_start(delay)
+        start = cursor
+        chunk, cursor = run.audio_read(cursor, delay, wait=1.0, min_bytes=4096)
+        headers = self._state_headers(run)
+        if run.stopped:
+            return self._send(409, "stale session", headers=self._state_headers(CTL.run))
+        headers["X-Audio-T"] = f"{start / BPS:.6f}"
+        headers["X-Audio-Next"] = str(cursor)
+        if run.aeof and cursor >= run.atotal & ~1 and not chunk:
+            headers["X-Stream-State"] = "ended" if run.finished else headers["X-Stream-State"]
+        if not chunk:
+            return self._send(204, headers=headers)
+        self._send(200, chunk, "application/octet-stream", headers)
+
+    def _default_clock(self, run):
+        return run.elapsed() - AUDIO_DELAY - AUDIO_PREROLL
+
+    def _frame_jpg(self, q, cid):
+        run = CTL.touch(cid)
+        if self._stale(q):
+            return
+        mj = CTL.mjpeg_for(run) if run else None
+        if mj is None:
+            return self._send(503, "not playing", headers=self._state_headers(run))
+        t = _qfloat(q, "t")
+        after = _qfloat(q, "after", -1.0)
+        t0 = time.time()
+        deadline = t0 + (3.0 if after < 0 else 1.0)
+        while True:
+            now = time.time()
+            clock = (t + now - t0) if t is not None else self._default_clock(run)
+            frame = mj.pick(clock)
+            if frame and frame[0] > after + 1e-6:
+                break
+            if now >= deadline or run.stopped or mj.dead:
+                frame = None
+                break
+            with mj.cond:
+                mj.cond.wait(0.015)
+        headers = self._state_headers(run)
+        if frame is None:
+            if after < 0:
+                return self._send(503, "no frame yet", headers=headers)
+            return self._send(204, headers=headers)     # nothing newer is due yet
+        headers["X-Frame-T"] = f"{frame[0]:.6f}"
+        self._send(200, frame[1], "image/jpeg", headers)
+
+    def _frames(self, cid):
+        run = CTL.touch(cid)
+        if run is None:
+            return self._send(503, "not playing")
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        last = -1.0
+        while not run.stopped and not run.finished:
+            mj = CTL.mjpeg_for(run)
+            if mj is None:
+                break
+            CTL.touch(cid, autostart=False)
+            frame = mj.pick(self._default_clock(run))
+            if frame and frame[0] > last:
+                last = frame[0]
+                self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                 + str(len(frame[1])).encode() + b"\r\n\r\n" + frame[1] + b"\r\n")
+                self.wfile.flush()
+            time.sleep(0.5 / CFG.fps)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionError, socket.timeout, TimeoutError)):
+            return                  # dropped connections are routine here
+        super().handle_error(request, client_address)
+
+
 def main():
-    global SOURCE_DESC
-    ap = argparse.ArgumentParser()
-    ap.add_argument("source", nargs="?", default=None, help="video file path or URL (default: generated test pattern)")
+    ap = argparse.ArgumentParser(description="BeansBuild truck stream server v3")
+    ap.add_argument("source", nargs="?", default=None,
+                    help="video file path or URL to start with (default: generated test pattern)")
     ap.add_argument("--port", type=int, default=8377)
     ap.add_argument("--fps", type=int, default=24)
+    ap.add_argument("--token", default=None,
+                    help="shared access token; /login?k=TOKEN sets the cookie. Omit for no auth.")
+    ap.add_argument("--media", default=None, metavar="DIR", help="folder of video files shown in the library")
+    ap.add_argument("--bind", default="127.0.0.1",
+                    help="address to listen on (default 127.0.0.1, which is what Tailscale Funnel proxies to; "
+                         "use 0.0.0.0 to open it to the LAN)")
+    ap.add_argument("--bitrate", default="4M", help="video bitrate cap (default 4M)")
+    ap.add_argument("--loop", action="store_true", help="loop file sources forever (v2 behaviour)")
+    ap.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN",
+                    help="allow a player page hosted on another origin (exact origin, repeatable)")
     args = ap.parse_args()
-    if args.source is None:
-        frame_src = ["-re", "-f", "lavfi", "-i", f"testsrc2=size={WIDTH}x{HEIGHT}:rate=30"]
-        audio_src = ["-re", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100"]
-        SOURCE_DESC = "built-in test pattern + 440 Hz tone"
-    elif args.source.startswith(("http://", "https://")):
-        frame_src = audio_src = ["-reconnect", "1", "-i", args.source]
-        SOURCE_DESC = args.source
-    else:
-        frame_src = audio_src = ["-re", "-stream_loop", "-1", "-i", args.source]
-        SOURCE_DESC = args.source
-    PUMPS.configure(frame_src, audio_src, args.fps)
-    threading.Thread(target=watchdog, daemon=True).start()
-    server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
-    print(f"stream server on :{args.port}  source: {SOURCE_DESC}  (decoding starts on first viewer)", flush=True)
-    server.serve_forever()
+    if shutil.which("ffmpeg") is None:
+        sys.exit("ffmpeg not found on PATH")
+    if not 1 <= args.fps <= 60:
+        sys.exit("--fps must be between 1 and 60")
+    CFG.fps = args.fps
+    CFG.bitrate = args.bitrate
+    CFG.loop = args.loop
+    CFG.origins = tuple(o.rstrip("/") for o in args.allow_origin)
+    if args.token is not None:
+        if not args.token:
+            sys.exit("--token must not be empty")
+        CFG.token = args.token
+        CFG.cookie = hmac.new(args.token.encode(), b"bb_auth cookie v3", hashlib.sha256).hexdigest()
+    if args.media:
+        CFG.media = os.path.realpath(args.media)
+        if not os.path.isdir(CFG.media):
+            sys.exit(f"--media: not a folder: {args.media}")
+    if args.source:
+        if is_url(args.source):
+            CFG.default_source = args.source
+        else:
+            CFG.default_source = os.path.realpath(args.source)
+            if not os.path.isfile(CFG.default_source):
+                sys.exit(f"source not found: {args.source}")
+    CFG.encoder = detect_encoder()
+    CTL.source = CFG.default_source
+    if CTL.source is not None:
+        saved = POS.get(CTL.source).get("position", 0.0)
+        CTL.offset = max(0.0, saved - RESUME_REWIND)
+    threading.Thread(target=CTL.housekeeping, daemon=True).start()
+    atexit.register(CTL.shutdown)
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    server = Server((args.bind, args.port), Handler)
+    log(f"stream server v3 on {args.bind}:{args.port}  source: {public_src(CTL.source)}  "
+        f"encoder: {CFG.encoder}  auth: {'token' if CFG.token else 'none'}  "
+        f"media: {CFG.media or '-'}  (decoding starts on first viewer)")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
 if __name__ == "__main__":
     main()

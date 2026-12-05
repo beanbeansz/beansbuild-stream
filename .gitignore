@@ -1,0 +1,5 @@
+positions.json
+positions.json.tmp
+.thumbs/
+__pycache__/
+*.log

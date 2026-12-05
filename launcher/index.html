@@ -1,155 +1,504 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="color-scheme" content="dark" />
-<link rel="icon" href="data:," />
-<title>Truck Launcher</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@300;400;500;600&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet" />
-<style>
-button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
-:root { --bg: #131416; --panel: #1c1e20; --panel-2: #222426; --ink: #f2f3f4; --ink-soft: #9a9ea3; --ink-faint: #6e7276; --line: #2c2e30; --line-bright: #3a3d40; --steel: #c3c7cb; --steel-dim: #7e8388; --accent: #e8e9ea; --accent-ink: #17181a; }
-* { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
-body { background: linear-gradient(168deg, #1a1b1d 0%, var(--bg) 34%), var(--bg); color: var(--ink); font-family: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif; font-weight: 400; -webkit-font-smoothing: antialiased; padding: max(28px, env(safe-area-inset-top)) clamp(20px, 4vw, 56px) 132px; }
-.wrap { max-width: 1400px; margin: 0 auto; }
-.topbar { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 20px 28px; background: linear-gradient(150deg, #212326 0%, #191a1c 58%, #17181a 100%); border: 1px solid var(--line); padding: 30px 32px 28px; clip-path: polygon(0 0, calc(100% - 26px) 0, 100% 26px, 100% 100%, 0 100%); overflow: hidden; }
-.topbar::after { content: ""; position: absolute; inset: auto 0 0 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(195,199,203,.35), transparent); pointer-events: none; }
-.wedge-art { position: absolute; right: 18px; top: 10px; width: min(430px, 44vw); opacity: .16; pointer-events: none; }
-.clock { min-width: 0; margin-right: auto; position: relative; z-index: 1; }
-.clock .eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .34em; text-transform: uppercase; color: var(--steel-dim); margin-bottom: 8px; }
-.clock .time { font-size: clamp(58px, 7vw, 92px); font-weight: 300; line-height: .95; letter-spacing: -.015em; font-variant-numeric: tabular-nums; color: #ffffff; }
-.clock .date { color: var(--ink-soft); font-size: 16px; font-weight: 400; letter-spacing: .14em; text-transform: uppercase; margin-top: 10px; }
-.search { display: flex; flex: 1 1 360px; max-width: 580px; gap: 10px; position: relative; z-index: 1; align-self: center; }
-.search input { flex: 1 1 auto; min-width: 0; height: 58px; background: #101112; color: var(--ink); border: 1px solid var(--line-bright); border-radius: 4px; padding: 0 18px; font: inherit; font-size: 17px; font-weight: 400; }
-.search input::placeholder { color: var(--ink-faint); }
-.search input:focus-visible { outline: 2px solid var(--steel); outline-offset: 1px; }
-.btn { appearance: none; border: 1px solid var(--line-bright); cursor: pointer; background: #26282b; color: var(--ink); height: 58px; padding: 0 22px; border-radius: 4px; font: inherit; font-size: 15px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%); }
-.btn svg { width: 19px; height: 19px; flex: none; }
-.btn:active { transform: translateY(1px); }
-.btn-accent { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-#fsBtn { position: relative; z-index: 1; align-self: center; height: 68px; padding: 0 30px; font-size: 17px; font-weight: 600; letter-spacing: .08em; background: #ffffff; border-color: #ffffff; color: #111214; box-shadow: 0 0 0 1px rgba(255,255,255,.25), 0 10px 30px rgba(0,0,0,.45); }
-#fsBtn svg { width: 23px; height: 23px; }
-#fsBtn:active { transform: translateY(1px); }
-.dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: rgba(19,20,22,.92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-top: 1px solid var(--line-bright); padding: 12px clamp(14px, 4vw, 56px) calc(12px + env(safe-area-inset-bottom)); display: flex; justify-content: center; }
-.dock .btn { flex: 1 1 auto; max-width: 560px; height: 64px; justify-content: center; font-size: 17px; font-weight: 600; letter-spacing: .08em; background: #ffffff; border-color: #ffffff; color: #111214; }
-.dock .btn svg { width: 23px; height: 23px; }
-section { margin-top: 42px; }
-h2 { font-size: 15px; font-weight: 600; letter-spacing: .3em; text-transform: uppercase; margin: 0 0 18px; color: var(--steel); display: flex; align-items: baseline; gap: 14px; }
-h2::before { content: ""; align-self: center; flex: none; width: 22px; height: 10px; background: var(--steel-dim); clip-path: polygon(0 100%, 100% 100%, 100% 0); }
-h2 .count { font-size: 14px; color: var(--ink-faint); font-weight: 400; letter-spacing: .04em; text-transform: none; }
-h2::after { content: ""; flex: 1; height: 1px; background: var(--line); align-self: center; }
-.grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(228px, 1fr)); }
-.tile { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; min-height: 148px; padding: 62px 20px 20px; text-decoration: none; overflow: hidden; background: linear-gradient(155deg, var(--panel-2) 0%, var(--panel) 62%); border: 1px solid var(--line); color: var(--ink); clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%); transition: background .15s ease, border-color .15s ease; }
-.tile:hover { background: linear-gradient(155deg, #2a2c2f 0%, #212325 62%); border-color: var(--line-bright); }
-.tile:active { background: #26282b; }
-.tile:focus-visible { outline: 2px solid var(--steel); outline-offset: 2px; }
-.tile .mark { position: absolute; top: 18px; left: 20px; display: flex; align-items: center; height: 30px; }
-.tile .mark svg { display: block; }
-.tile .name { font-size: 21px; font-weight: 500; line-height: 1.1; letter-spacing: .01em; color: #ffffff; }
-.tile .sub { font-size: 14px; font-weight: 400; color: var(--ink-soft); }
-footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--ink-faint); font-size: 14px; font-weight: 400; display: flex; flex-wrap: wrap; gap: 6px 26px; letter-spacing: .02em; }
-@media (max-width: 640px) {
-body { padding-left: 14px; padding-right: 14px; padding-top: 18px; }
-.topbar { padding: 22px 18px 20px; }
-.wedge-art { width: 62vw; opacity: .1; }
-.clock .time { font-size: 56px; }
-.clock .date { font-size: 13px; }
-.grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
-.tile { min-height: 128px; padding: 54px 14px 14px; }
-.tile .name { font-size: 18px; }
-.tile .mark { top: 13px; left: 14px; }
-.search { flex-basis: 100%; max-width: none; order: 3; }
-.btn { padding: 0 15px; height: 54px; }
-.search input { height: 54px; }
-section { margin-top: 34px; }
-}
-.opening { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center; background: var(--bg); color: var(--ink-soft); font-size: 17px; letter-spacing: .08em; }
-.opening.show { display: flex; }
-@media (prefers-reduced-motion: reduce) { .btn:active, .tile:active { transform: none; } }
-</style>
-</head>
-<body>
-<div class="wrap">
-<div class="topbar">
-<svg class="wedge-art" viewBox="0 0 460 130" fill="none" stroke="#c3c7cb" stroke-width="2" aria-hidden="true"><path d="M8 102 L96 94 L196 40 L268 16 L356 58 L438 76 L446 102"/><path d="M8 102 H446"/><circle cx="112" cy="102" r="21"/><circle cx="352" cy="102" r="21"/><path d="M133 102 H331 M373 102 H425 M29 102 H91" stroke-width="1.5"/><path d="M196 40 L262 40 L268 16" stroke-width="1.5" opacity=".7"/></svg>
-<div class="clock" aria-label="Current time"><div class="eyebrow">Cybertruck</div><div class="time" id="clockTime">--:--</div><div class="date" id="clockDate">&nbsp;</div></div>
-<form class="search" id="searchForm" role="search"><input id="searchInput" type="text" inputmode="search" autocomplete="off" placeholder="Search or type a web address" aria-label="Search or enter a web address" /><button class="btn btn-accent" type="submit">Go</button></form>
-<button class="btn" id="fsBtn" type="button" data-fs aria-label="Go fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg><span class="fs-label">Go Fullscreen</span></button>
-</div>
-<main>
-<section aria-labelledby="h-watch"><h2 id="h-watch">Watch <span class="count">Video &amp; streaming</span></h2><div class="grid">
-<a class="tile" href="/launcher/player.html"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="1.5"/><path d="M9.5 21h5M12 17v4"/></svg></span><span class="name">Mac Stream</span><span class="sub">Your Mac, decoded server-side to canvas</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cueW91dHViZS5jb20vdHY"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">YouTube</span><span class="sub">TV interface</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly90di55b3V0dWJlLmNvbQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">YouTube TV</span><span class="sub">Live TV</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cubmV0ZmxpeC5jb20"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">Netflix</span><span class="sub">Movies &amp; series</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cuZGlzbmV5cGx1cy5jb20"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">Disney+</span><span class="sub">Disney, Pixar, Marvel</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cuaHVsdS5jb20"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">Hulu</span><span class="sub">Shows &amp; live TV</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cubWF4LmNvbQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">Max</span><span class="sub">HBO &amp; more</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cucHJpbWV2aWRlby5jb20"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">Prime Video</span><span class="sub">Amazon originals</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly90di5hcHBsZS5jb20"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">Apple TV+</span><span class="sub">Apple originals</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cucGFyYW1vdW50cGx1cy5jb20"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">Paramount+</span><span class="sub">CBS &amp; movies</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cucGVhY29ja3R2LmNvbQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">Peacock</span><span class="sub">NBC &amp; sports</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cudHdpdGNoLnR2"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">Twitch</span><span class="sub">Live streams</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly9hcHAucGxleC50dg"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4z"/><path d="M10 8.5l5 2-5 2z"/><path d="M9 20h6"/></svg></span><span class="name">Plex</span><span class="sub">Your media server</span></a>
-</div></section>
-<section aria-labelledby="h-listen"><h2 id="h-listen">Listen <span class="count">Music &amp; audio</span></h2><div class="grid">
-<a class="tile" href="#/go/aHR0cHM6Ly9vcGVuLnNwb3RpZnkuY29t"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span><span class="name">Spotify</span><span class="sub">Music &amp; podcasts</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly9tdXNpYy55b3V0dWJlLmNvbQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span><span class="name">YouTube Music</span><span class="sub">Songs &amp; videos</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly9tdXNpYy5hcHBsZS5jb20"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span><span class="name">Apple Music</span><span class="sub">Library &amp; radio</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly9tdXNpYy5hbWF6b24uY29t"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span><span class="name">Amazon Music</span><span class="sub">Prime music</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly9saXN0ZW4udGlkYWwuY29t"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span><span class="name">TIDAL</span><span class="sub">Hi-fi streaming</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cucGFuZG9yYS5jb20"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span><span class="name">Pandora</span><span class="sub">Stations</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly9zb3VuZGNsb3VkLmNvbQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span><span class="name">SoundCloud</span><span class="sub">Mixes &amp; indies</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly9yYWRpby5nYXJkZW4"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span><span class="name">Radio Garden</span><span class="sub">Live radio worldwide</span></a>
-</div></section>
-<section aria-labelledby="h-free"><h2 id="h-free">Free TV, games &amp; web <span class="count">No subscription needed</span></h2><div class="grid">
-<a class="tile" href="#/go/aHR0cHM6Ly9wbHV0by50dg"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><span class="name">Pluto TV</span><span class="sub">Free live channels</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly90dWJpdHYuY29t"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><span class="name">Tubi</span><span class="sub">Free movies</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cueGJveC5jb20vcGxheQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><span class="name">Xbox Cloud</span><span class="sub">Cloud gaming</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly9wbGF5LmdlZm9yY2Vub3cuY29t"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><span class="name">GeForce NOW</span><span class="sub">Cloud gaming</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cucmVkZGl0LmNvbQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><span class="name">Reddit</span><span class="sub">Communities</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cuZ29vZ2xlLmNvbQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><span class="name">Google</span><span class="sub">Search</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cubW90aGVyZnJ1bmtlci5jb20"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><span class="name">MotherFrunker</span><span class="sub">Tesla tools</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cuZmxpZ2h0cmFkYXIyNC5jb20"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/></svg></span><span class="name">Flightradar24</span><span class="sub">Live flights</span></a>
-</div></section>
-<section aria-labelledby="h-road"><h2 id="h-road">On the road <span class="count">Charging, maps &amp; weather</span></h2><div class="grid">
-<a class="tile" href="#/go/aHR0cHM6Ly9hYmV0dGVycm91dGVwbGFubmVyLmNvbQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="name">A Better Route Planner</span><span class="sub">EV trip planning</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cucGx1Z3NoYXJlLmNvbQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="name">PlugShare</span><span class="sub">Charger map</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cudGVzbGEuY29tL2ZpbmR1cw"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="name">Tesla Find Us</span><span class="sub">Superchargers &amp; service</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cuZ29vZ2xlLmNvbS9tYXBz"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="name">Google Maps</span><span class="sub">Maps &amp; traffic</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly9kcml2ZXIuY2hhcmdlcG9pbnQuY29t"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="name">ChargePoint</span><span class="sub">Charging network</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cuZWxlY3RyaWZ5YW1lcmljYS5jb20vbG9jYXRlLWNoYXJnZXIv"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="name">Electrify America</span><span class="sub">Fast chargers</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly9zdXBlcmNoYXJnZS5pbmZvL21hcA"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="name">Supercharge.info</span><span class="sub">Supercharger map</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly90ZXNsYXdhemUuYXp1cmV3ZWJzaXRlcy5uZXQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="name">TeslaWaze</span><span class="sub">Waze for Tesla</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly93d3cud2luZHkuY29t"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="name">Windy</span><span class="sub">Weather radar</span></a>
-<a class="tile" href="#/go/aHR0cHM6Ly9mYXN0LmNvbQ"><span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="name">Fast.com</span><span class="sub">Speed test</span></a>
-</div></section>
-</main>
-<footer><span>For use while parked or charging.</span><span>Runs entirely in the truck's web browser. Sign in on each service's own page, the same as on your phone.</span></footer>
-</div>
-<div class="opening" id="opening" aria-live="polite">Opening…</div>
-<div class="dock"><button class="btn" type="button" data-fs aria-label="Go fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg><span class="fs-label">Go Fullscreen</span></button></div>
-<script>
-(function () {
-function b64urlDecode(str) { var s = String(str).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; try { return decodeURIComponent(escape(atob(s))); } catch (e) { return atob(s); } }
-function routeFromHash() { var h = location.hash || ''; if (h.indexOf('#/go/') !== 0) return false; var payload = h.slice(5).split(/[?#]/)[0]; if (!payload) return false; var dest; try { dest = b64urlDecode(payload); } catch (e) { return false; } if (!/^https?:\/\//i.test(dest)) return false; var el = document.getElementById('opening'); if (el) el.classList.add('show'); location.replace(dest); return true; }
-if (routeFromHash()) return;
-window.addEventListener('hashchange', function () { routeFromHash(); });
-var timeEl = document.getElementById('clockTime'); var dateEl = document.getElementById('clockDate');
-function tick() { var now = new Date(); timeEl.textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); dateEl.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }); }
-tick(); setInterval(tick, 15000);
-var fsBtns = document.querySelectorAll('[data-fs]');
-function toggleFullscreen() { if (document.fullscreenElement) { document.exitFullscreen(); } else if (document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen().catch(function () {}); } }
-for (var i = 0; i < fsBtns.length; i++) { fsBtns[i].addEventListener('click', toggleFullscreen); }
-document.addEventListener('fullscreenchange', function () { var label = document.fullscreenElement ? 'Exit Fullscreen' : 'Go Fullscreen'; var labels = document.querySelectorAll('.fs-label'); for (var j = 0; j < labels.length; j++) { labels[j].textContent = label; } });
-var tiles = document.querySelectorAll('a.tile[href^="#/go/"]');
-for (var t = 0; t < tiles.length; t++) { tiles[t].addEventListener('click', function (e) { var href = this.getAttribute('href'); if (!href || href.indexOf('#/go/') !== 0) return; e.preventDefault(); if (location.hash === href) { routeFromHash(); } else { location.hash = href.slice(1); } }); }
-document.getElementById('searchForm').addEventListener('submit', function (e) { e.preventDefault(); var q = document.getElementById('searchInput').value.trim(); if (!q) return; var looksLikeUrl = !/\s/.test(q) && /\.[a-z]{2,}/i.test(q); if (looksLikeUrl) { window.location.href = /^https?:\/\//i.test(q) ? q : 'https://' + q; } else { window.location.href = 'https://www.google.com/search?q=' + encodeURIComponent(q); } });
-})();
-</script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="data:," />
+    <title>Truck Launcher</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@300;400;500;600&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet" />
+    <style>
+      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
+
+      :root {
+        --bg: #131416;
+        --panel: #1c1e20;
+        --panel-2: #222426;
+        --ink: #f2f3f4;
+        --ink-soft: #9a9ea3;
+        --ink-faint: #6e7276;
+        --line: #2c2e30;
+        --line-bright: #3a3d40;
+        --steel: #c3c7cb;
+        --steel-dim: #7e8388;
+        --accent: #e8e9ea;
+        --accent-ink: #17181a;
+      }
+
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body {
+        background:
+          linear-gradient(168deg, #1a1b1d 0%, var(--bg) 34%),
+          var(--bg);
+        color: var(--ink);
+        font-family: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-weight: 400;
+        -webkit-font-smoothing: antialiased;
+        padding: max(28px, env(safe-area-inset-top)) clamp(20px, 4vw, 56px) 132px;
+      }
+      .wrap { max-width: 1400px; margin: 0 auto; }
+
+      /* ---------- Header: Tesla home-screen panel ---------- */
+      .topbar {
+        position: relative;
+        display: flex; flex-wrap: wrap; align-items: flex-end; gap: 20px 28px;
+        background: linear-gradient(150deg, #212326 0%, #191a1c 58%, #17181a 100%);
+        border: 1px solid var(--line);
+        padding: 30px 32px 28px;
+        clip-path: polygon(0 0, calc(100% - 26px) 0, 100% 26px, 100% 100%, 0 100%);
+        overflow: hidden;
+      }
+      .topbar::after {
+        content: ""; position: absolute; inset: auto 0 0 0; height: 1px;
+        background: linear-gradient(90deg, transparent, rgba(195,199,203,.35), transparent);
+        pointer-events: none;
+      }
+      .wedge-art {
+        position: absolute; right: 18px; top: 10px; width: min(430px, 44vw);
+        opacity: .16; pointer-events: none;
+      }
+      .clock { min-width: 0; margin-right: auto; position: relative; z-index: 1; }
+      .clock .eyebrow {
+        font-size: 12px; font-weight: 600; letter-spacing: .34em;
+        text-transform: uppercase; color: var(--steel-dim); margin-bottom: 8px;
+      }
+      .clock .time {
+        font-size: clamp(58px, 7vw, 92px); font-weight: 300; line-height: .95;
+        letter-spacing: -.015em; font-variant-numeric: tabular-nums; color: #ffffff;
+      }
+      .clock .date {
+        color: var(--ink-soft); font-size: 16px; font-weight: 400;
+        letter-spacing: .14em; text-transform: uppercase; margin-top: 10px;
+      }
+
+      .search {
+        display: flex; flex: 1 1 360px; max-width: 580px; gap: 10px;
+        position: relative; z-index: 1; align-self: center;
+      }
+      .search input {
+        flex: 1 1 auto; min-width: 0; height: 58px;
+        background: #101112; color: var(--ink);
+        border: 1px solid var(--line-bright); border-radius: 4px;
+        padding: 0 18px; font: inherit; font-size: 17px; font-weight: 400;
+      }
+      .search input::placeholder { color: var(--ink-faint); }
+      .search input:focus-visible { outline: 2px solid var(--steel); outline-offset: 1px; }
+      .btn {
+        appearance: none; border: 1px solid var(--line-bright); cursor: pointer;
+        background: #26282b; color: var(--ink);
+        height: 58px; padding: 0 22px; border-radius: 4px;
+        font: inherit; font-size: 15px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase;
+        display: inline-flex; align-items: center; gap: 9px; white-space: nowrap;
+        clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+      }
+      .btn svg { width: 19px; height: 19px; flex: none; }
+      .btn:active { transform: translateY(1px); }
+      .btn-accent { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+      /* Fullscreen is the core action in the truck browser — make it unmissable */
+      #fsBtn {
+        position: relative; z-index: 1; align-self: center;
+        height: 68px; padding: 0 30px; font-size: 17px; font-weight: 600; letter-spacing: .08em;
+        background: #ffffff; border-color: #ffffff; color: #111214;
+        box-shadow: 0 0 0 1px rgba(255,255,255,.25), 0 10px 30px rgba(0,0,0,.45);
+      }
+      #fsBtn svg { width: 23px; height: 23px; }
+      #fsBtn:active { transform: translateY(1px); }
+
+      /* Tesla-style bottom dock: fullscreen stays one big tap away while scrolling */
+      .dock {
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+        background: rgba(19,20,22,.92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+        border-top: 1px solid var(--line-bright);
+        padding: 12px clamp(14px, 4vw, 56px) calc(12px + env(safe-area-inset-bottom));
+        display: flex; justify-content: center;
+      }
+      .dock .btn {
+        flex: 1 1 auto; max-width: 560px; height: 64px; justify-content: center;
+        font-size: 17px; font-weight: 600; letter-spacing: .08em;
+        background: #ffffff; border-color: #ffffff; color: #111214;
+      }
+      .dock .btn svg { width: 23px; height: 23px; }
+
+      /* ---------- Sections & tiles: calm satin panels ---------- */
+      section { margin-top: 42px; }
+      h2 {
+        font-size: 15px; font-weight: 600; letter-spacing: .3em; text-transform: uppercase;
+        margin: 0 0 18px; color: var(--steel);
+        display: flex; align-items: baseline; gap: 14px;
+      }
+      h2::before {
+        content: ""; align-self: center; flex: none;
+        width: 22px; height: 10px; background: var(--steel-dim);
+        clip-path: polygon(0 100%, 100% 100%, 100% 0);
+      }
+      h2 .count {
+        font-size: 14px; color: var(--ink-faint); font-weight: 400;
+        letter-spacing: .04em; text-transform: none;
+      }
+      h2::after { content: ""; flex: 1; height: 1px; background: var(--line); align-self: center; }
+
+      .grid {
+        display: grid; gap: 12px;
+        grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+      }
+      .tile {
+        position: relative; display: flex; flex-direction: column; justify-content: flex-end;
+        gap: 4px; min-height: 148px; padding: 62px 20px 20px;
+        text-decoration: none; overflow: hidden;
+        background: linear-gradient(155deg, var(--panel-2) 0%, var(--panel) 62%);
+        border: 1px solid var(--line);
+        color: var(--ink);
+        clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%);
+        transition: background .15s ease, border-color .15s ease;
+      }
+      .tile:hover { background: linear-gradient(155deg, #2a2c2f 0%, #212325 62%); border-color: var(--line-bright); }
+      .tile:active { background: #26282b; }
+      .tile:focus-visible { outline: 2px solid var(--steel); outline-offset: 2px; }
+      .tile .mark {
+        position: absolute; top: 18px; left: 20px;
+        display: flex; align-items: center; height: 30px;
+      }
+      .tile .mark svg { display: block; }
+      .tile .name {
+        font-size: 21px; font-weight: 500; line-height: 1.1; letter-spacing: .01em; color: #ffffff;
+      }
+      .tile .sub { font-size: 14px; font-weight: 400; color: var(--ink-soft); }
+
+      footer {
+        margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line);
+        color: var(--ink-faint); font-size: 14px; font-weight: 400;
+        display: flex; flex-wrap: wrap; gap: 6px 26px; letter-spacing: .02em;
+      }
+
+      @media (max-width: 640px) {
+        body { padding-left: 14px; padding-right: 14px; padding-top: 18px; }
+        .topbar { padding: 22px 18px 20px; }
+        .wedge-art { width: 62vw; opacity: .1; }
+        .clock .time { font-size: 56px; }
+        .clock .date { font-size: 13px; }
+        .grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+        .tile { min-height: 128px; padding: 54px 14px 14px; }
+        .tile .name { font-size: 18px; }
+        .tile .mark { top: 13px; left: 14px; }
+        .search { flex-basis: 100%; max-width: none; order: 3; }
+        .btn { padding: 0 15px; height: 54px; }
+        .search input { height: 54px; }
+        section { margin-top: 34px; }
+      }
+      .opening {
+        position: fixed; inset: 0; z-index: 50; display: none;
+        align-items: center; justify-content: center;
+        background: var(--bg); color: var(--ink-soft);
+        font-size: 17px; letter-spacing: .08em;
+      }
+      .opening.show { display: flex; }
+      @media (prefers-reduced-motion: reduce) {
+        .btn:active, .tile:active { transform: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+
+      <div class="topbar">
+        <svg class="wedge-art" viewBox="0 0 460 130" fill="none" stroke="#c3c7cb" stroke-width="2" aria-hidden="true"><path d="M8 102 L96 94 L196 40 L268 16 L356 58 L438 76 L446 102"/><path d="M8 102 H446"/><circle cx="112" cy="102" r="21"/><circle cx="352" cy="102" r="21"/><path d="M133 102 H331 M373 102 H425 M29 102 H91" stroke-width="1.5"/><path d="M196 40 L262 40 L268 16" stroke-width="1.5" opacity=".7"/></svg>
+        <div class="clock" aria-label="Current time">
+          <div class="eyebrow">Cybertruck</div>
+          <div class="time" id="clockTime">--:--</div>
+          <div class="date" id="clockDate">&nbsp;</div>
+        </div>
+
+        <form class="search" id="searchForm" role="search">
+          <input id="searchInput" type="text" inputmode="search" autocomplete="off"
+                 placeholder="Search or type a web address" aria-label="Search or enter a web address" />
+          <button class="btn btn-accent" type="submit">Go</button>
+        </form>
+
+        <button class="btn" id="fsBtn" type="button" data-fs aria-label="Go fullscreen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          <span class="fs-label">Go Fullscreen</span>
+        </button>
+      </div>
+
+      <main>
+        <section aria-labelledby="h-watch">
+          <h2 id="h-watch">Watch <span class="count">Video &amp; streaming</span></h2>
+          <div class="grid">
+            <a class="tile" href="/launcher/player.html">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="1.5"/><path d="M9.5 21h5M12 17v4"/></svg></span>
+              <span class="name">Mac Stream</span><span class="sub">Your Mac, decoded server-side to canvas</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cueW91dHViZS5jb20vdHY" style="--tile-bg:#ff0000;--tile-ink:#ffffff">
+              <span class="mark"><svg width="34" height="24" viewBox="0 0 34 24" aria-hidden="true"><rect width="34" height="24" rx="6" fill="#ffffff"/><path d="M14 7.2v9.6L22.4 12z" fill="#ff0000"/></svg></span>
+              <span class="name">YouTube</span><span class="sub">Videos &amp; subscriptions</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly90di55b3V0dWJlLmNvbQ" style="--tile-bg:#212121;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="#ff0000" aria-hidden="true"><path d="M23 12s0-3.85-.5-5.7a2.9 2.9 0 0 0-2-2C18.7 3.8 12 3.8 12 3.8s-6.7 0-8.5.5a2.9 2.9 0 0 0-2 2C1 8.15 1 12 1 12s0 3.85.5 5.7a2.9 2.9 0 0 0 2 2c1.8.5 8.5.5 8.5.5s6.7 0 8.5-.5a2.9 2.9 0 0 0 2-2c.5-1.85.5-5.7.5-5.7z"/><path d="M9.8 15.5v-7l6 3.5z" fill="#ffffff"/></svg></span>
+              <span class="name">YouTube TV</span><span class="sub">Live TV &amp; DVR</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cubmV0ZmxpeC5jb20" style="--tile-bg:#141414;--tile-ink:#e50914">
+              <span class="mark"><svg width="20" height="30" viewBox="0 0 20 32" aria-hidden="true"><path d="M1.5 0h4.6v32H1.5z" fill="#8f060e"/><path d="M13.9 0h4.6v32h-4.6z" fill="#8f060e"/><path d="M1.5 0l16.9 32h-4.5L1.5 8.5z" fill="#e50914"/></svg></span>
+              <span class="name">Netflix</span><span class="sub">Series &amp; films</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cuZGlzbmV5cGx1cy5jb20" style="--tile-bg:#101e3c;--tile-ink:#ffffff">
+              <span class="mark"><svg width="32" height="22" viewBox="0 0 40 26" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M3 24a17 17 0 0 1 34 0"/><circle cx="29.5" cy="4.5" r="1.6" fill="#ffffff" stroke="none"/></svg></span>
+              <span class="name">Disney+</span><span class="sub">Disney, Pixar, Marvel, Star Wars</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cuaHVsdS5jb20" style="--tile-bg:#1ce783;--tile-ink:#0b0c0f">
+              <span class="mark"><svg width="26" height="30" viewBox="0 0 24 26" fill="#1ce783" aria-hidden="true"><path d="M4 1.5v23h4.6v-8.6c0-2 1.3-3.2 3.1-3.2 1.7 0 2.9 1.2 2.9 3.2v8.6h4.6v-9.4c0-4.2-2.8-6.9-6.6-6.9-2.1 0-3.8.9-4.6 2.2V1.5z"/></svg></span>
+              <span class="name">Hulu</span><span class="sub">TV, movies &amp; live</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cubWF4LmNvbQ" style="--tile-bg:#0024c6;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.4" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.4" fill="#ffffff" stroke="none"/></svg></span>
+              <span class="name">Max</span><span class="sub">HBO &amp; more</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cucHJpbWV2aWRlby5jb20" style="--tile-bg:#00a8e1;--tile-ink:#ffffff">
+              <span class="mark"><svg width="32" height="20" viewBox="0 0 40 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M4 6c7 9 25 11 32 3"/><path d="M31 5.5 36.5 9 31.5 13"/></svg></span>
+              <span class="name">Prime Video</span><span class="sub">Amazon originals &amp; rentals</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly90di5hcHBsZS5jb20" style="--tile-bg:#000000;--tile-ink:#ffffff">
+              <span class="mark"><svg width="24" height="30" viewBox="0 0 24 30" fill="#ffffff" aria-hidden="true"><path d="M17.05 10.6c-.03 3.2 2.8 4.24 2.83 4.26-.02.08-.44 1.52-1.46 3.02-.88 1.29-1.8 2.58-3.24 2.6-1.42.03-1.87-.84-3.49-.83-1.62.01-2.12.82-3.46.85-1.39.02-2.45-1.38-3.34-2.66C2.87 15.2 1.5 9.9 3.9 6.9c1.2-1.5 3.33-2.45 5.65-2.47 1.76-.02 3.42 1.18 4.5 1.18 1.08 0 3.1-1.46 5.23-1.25.89.04 3.47.36 5.11 2.71-.13.08-3.05 1.78-3.02 5.32zM14.65 4.1c.72-.87 1.2-2.08 1.07-3.28-1.03.04-2.28.69-3.02 1.55-.66.77-1.24 2-1.09 3.18 1.15.09 2.33-.59 3.04-1.45z" transform="scale(0.92)"/></svg></span>
+              <span class="name">Apple TV+</span><span class="sub">Apple originals</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cucGFyYW1vdW50cGx1cy5jb20" style="--tile-bg:#0064ff;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="#ffffff" aria-hidden="true"><path d="M12 2l2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.2 5.9 20.6l1.4-6.8L2.2 9.1l6.9-.8z"/></svg></span>
+              <span class="name">Paramount+</span><span class="sub">Shows, movies &amp; sports</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cucGVhY29ja3R2LmNvbQ" style="--tile-bg:#000000;--tile-ink:#ffffff">
+              <span class="mark"><svg width="14" height="30" viewBox="0 0 12 28" aria-hidden="true"><circle cx="6" cy="3" r="2.4" fill="#ffffff"/><circle cx="6" cy="9" r="2.4" fill="#fccc12"/><circle cx="6" cy="15" r="2.4" fill="#00a651"/><circle cx="6" cy="21" r="2.4" fill="#069de0"/><circle cx="6" cy="27" r="2.4" fill="#e4022d" transform="translate(0 -1)"/></svg></span>
+              <span class="name">Peacock</span><span class="sub">NBC, sports &amp; movies</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cudHdpdGNoLnR2" style="--tile-bg:#9146ff;--tile-ink:#ffffff">
+              <span class="mark"><svg width="28" height="30" viewBox="0 0 24 26" fill="#ffffff" aria-hidden="true"><path d="M4.3 1 1.5 6.2v15.3h6.6V26h3.1l2.6-2.8h4L23 18V1zm16.9 15.7-3 3.1H13l-2.6 2.6v-2.6H5.6V3.2h15.6zM17.4 7.7v5.5h-2V7.7zm-5.4 0v5.5H10V7.7z"/></svg></span>
+              <span class="name">Twitch</span><span class="sub">Live streams</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9hcHAucGxleC50dg" style="--tile-bg:#191919;--tile-ink:#ebaf00">
+              <span class="mark"><svg width="26" height="30" viewBox="0 0 22 26" fill="#ebaf00" aria-hidden="true"><path d="M2 2h7l9 11-9 11H2l9-11z" opacity=".95"/></svg></span>
+              <span class="name">Plex</span><span class="sub">Your library &amp; free movies</span>
+            </a>
+          </div>
+        </section>
+
+        <section aria-labelledby="h-listen">
+          <h2 id="h-listen">Listen <span class="count">Music &amp; podcasts</span></h2>
+          <div class="grid">
+            <a class="tile" href="#/go/aHR0cHM6Ly9vcGVuLnNwb3RpZnkuY29t" style="--tile-bg:#1db954;--tile-ink:#0b0c0f">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="#1db954" aria-hidden="true"><path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm5.1 15.9a.75.75 0 0 1-1 .25c-2.8-1.7-6.3-2.1-10.5-1.2a.75.75 0 1 1-.3-1.5c4.5-1 8.4-.5 11.5 1.4.35.2.45.7.3 1.05zm1.5-3.5a.94.94 0 0 1-1.3.3c-3.2-2-8.1-2.5-11.9-1.4a.94.94 0 0 1-.5-1.8c4.3-1.3 9.7-.8 13.4 1.5.4.25.5.85.3 1.4zm.1-3.6C14.9 7.5 8.9 7.3 5.3 8.7a1.13 1.13 0 1 1-.8-2.1c4.1-1.6 10.7-1.4 15 1.1a1.13 1.13 0 0 1-1 2z"/></svg></span>
+              <span class="name">Spotify</span><span class="sub">Music &amp; podcasts</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9tdXNpYy55b3V0dWJlLmNvbQ" style="--tile-bg:#030303;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#ff0000"/><circle cx="12" cy="12" r="4.6" fill="none" stroke="#ffffff" stroke-width="1.6"/><path d="M10.4 9.4 15 12l-4.6 2.6z" fill="#ffffff"/></svg></span>
+              <span class="name">YouTube Music</span><span class="sub">Songs &amp; mixes</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9tdXNpYy5hcHBsZS5jb20" style="--tile-bg:#fa243c;--tile-ink:#ffffff">
+              <span class="mark"><svg width="26" height="30" viewBox="0 0 24 28" fill="#ffffff" aria-hidden="true"><path d="M21 3v13.7a4.9 4.9 0 1 1-2-3.95V8.2L10 10v11.2a4.9 4.9 0 1 1-2-3.95V4L21 1.6z" transform="translate(0 2) scale(0.94)"/></svg></span>
+              <span class="name">Apple Music</span><span class="sub">Songs &amp; radio</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9tdXNpYy5hbWF6b24uY29t" style="--tile-bg:#146eb4;--tile-ink:#ffffff">
+              <span class="mark"><svg width="32" height="20" viewBox="0 0 40 24" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M4 6c7 9 25 11 32 3"/><path d="M31 5.5 36.5 9 31.5 13"/></svg></span>
+              <span class="name">Amazon Music</span><span class="sub">Streaming &amp; downloads</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9saXN0ZW4udGlkYWwuY29t" style="--tile-bg:#000000;--tile-ink:#ffffff">
+              <span class="mark"><svg width="32" height="20" viewBox="0 0 36 20" fill="#ffffff" aria-hidden="true"><path d="M9 2l4.5 5L9 12 4.5 7zM18 2l4.5 5L18 12l-4.5-5zM27 2l4.5 5L27 12l-4.5-5zM18 11l4.5 5L18 21l-4.5-5z" transform="translate(-1 -1) scale(0.95)"/></svg></span>
+              <span class="name">TIDAL</span><span class="sub">Hi-fi streaming</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cucGFuZG9yYS5jb20" style="--tile-bg:#224099;--tile-ink:#ffffff">
+              <span class="mark"><svg width="22" height="30" viewBox="0 0 18 26" fill="#ffffff" aria-hidden="true"><path d="M3 2h6.5c4 0 6.5 2.3 6.5 5.9 0 3.7-2.6 6-6.7 6H7v10H3zm4 3.4v5.1h2.3c1.8 0 2.8-.9 2.8-2.6 0-1.6-1-2.5-2.8-2.5z"/></svg></span>
+              <span class="name">Pandora</span><span class="sub">Stations &amp; playlists</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9zb3VuZGNsb3VkLmNvbQ" style="--tile-bg:#ff5500;--tile-ink:#ffffff">
+              <span class="mark"><svg width="34" height="22" viewBox="0 0 36 22" aria-hidden="true"><g fill="#ff5500"><rect x="0" y="8" width="2.6" height="8" rx="1.3"/><rect x="4.2" y="6" width="2.6" height="12" rx="1.3"/><rect x="8.4" y="8.5" width="2.6" height="7" rx="1.3"/><rect x="12.6" y="5" width="2.6" height="13" rx="1.3"/></g><path d="M17.5 18.5h11.2a5 5 0 0 0 .9-9.9 7.2 7.2 0 0 0-13.9 1.7c-.9.7-1.4 1.9-1.4 3.2 0 2.8 1.4 5 3.2 5z" fill="#ff5500" transform="translate(1.5 -1) scale(0.96)"/></svg></span>
+              <span class="name">SoundCloud</span><span class="sub">Tracks, mixes &amp; uploads</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9yYWRpby5nYXJkZW4" style="--tile-bg:#2e7d4f;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#7ddba3" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3.2 9h17.6M3.2 15h17.6" stroke-linecap="round"/></svg></span>
+              <span class="name">Radio Garden</span><span class="sub">Live radio worldwide</span>
+            </a>
+          </div>
+        </section>
+
+        <section aria-labelledby="h-more">
+          <h2 id="h-more">Free TV, games &amp; web <span class="count">No subscription needed for the TV picks</span></h2>
+          <div class="grid">
+            <a class="tile" href="#/go/aHR0cHM6Ly9wbHV0by50dg" style="--tile-bg:#141414;--tile-ink:#ffffff">
+              <span class="mark"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="9" ry="3.6"/></svg></span>
+              <span class="name">Pluto TV</span><span class="sub">Free live channels</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly90dWJpdHYuY29t" style="--tile-bg:#fa382f;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="#ffffff" aria-hidden="true"><path d="M4 4h16v3.4H13.7V20h-3.4V7.4H4z"/></svg></span>
+              <span class="name">Tubi</span><span class="sub">Free movies &amp; shows</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cueGJveC5jb20vcGxheQ" style="--tile-bg:#107c10;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="#ffffff" aria-hidden="true"><path d="M12 1.8A10.2 10.2 0 0 0 5.4 3.6c-.2 0-.3.1-.2.3C6.7 6.5 8.6 9.4 10.4 12 8.6 14.6 6.7 17.5 5.2 20.1c-.1.2 0 .3.2.3A10.2 10.2 0 0 0 12 22.2a10.2 10.2 0 0 0 6.6-1.8c.2 0 .3-.1.2-.3-1.5-2.6-3.4-5.5-5.2-8.1 1.8-2.6 3.7-5.5 5.2-8.1.1-.2 0-.3-.2-.3A10.2 10.2 0 0 0 12 1.8zm-1.6 4.4c.7.5 1.2 1 1.6 1.6.4-.6.9-1.1 1.6-1.6 1.3-1 3-1.6 4.2-1.7.2 0 .3.1.2.3-.8 1.5-2.3 3.9-3.9 6.2-.6-.8-1.3-1.7-2.1-2.5-.8.8-1.5 1.7-2.1 2.5C8.3 8.7 6.8 6.3 6 4.8c-.1-.2 0-.3.2-.3 1.2.1 2.9.7 4.2 1.7z"/></svg></span>
+              <span class="name">Xbox Cloud</span><span class="sub">Game Pass streaming</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9wbGF5LmdlZm9yY2Vub3cuY29t" style="--tile-bg:#76b900;--tile-ink:#101204">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="#76b900" aria-hidden="true"><path d="M13.2 2 4 13.6h6L9 22l9.2-11.6h-6z"/></svg></span>
+              <span class="name">GeForce NOW</span><span class="sub">PC game streaming</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cucmVkZGl0LmNvbQ" style="--tile-bg:#ff4500;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="#ffffff" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="8.6" cy="13.2" r="1.7" fill="#ff4500"/><circle cx="15.4" cy="13.2" r="1.7" fill="#ff4500"/><path d="M8 16.6c1.2 1 2.6 1.4 4 1.4s2.8-.4 4-1.4" stroke="#ff4500" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M14.5 4.5 18 3.6l.8 3" stroke="#ffffff" stroke-width="1.8" fill="none" stroke-linecap="round"/><circle cx="19" cy="7.2" r="1.4" fill="#ffffff"/></svg></span>
+              <span class="name">Reddit</span><span class="sub">Forums &amp; threads</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cuZ29vZ2xlLmNvbQ" style="--tile-bg:#ffffff;--tile-ink:#1f2124">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.9-.1-1.5-.3-2.2H12v4.3h6.5a5.6 5.6 0 0 1-2.4 3.3v2.7h3.9c2.3-2.1 3.5-5.2 3.5-8.1z"/><path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.9-2.7c-1.1.7-2.4 1.2-4 1.2a6.9 6.9 0 0 1-6.6-4.7H1.3v2.8A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.4 14.9a7.2 7.2 0 0 1 0-5.8V6.3H1.3a12 12 0 0 0 0 11.4z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3 .8 3.7 1.4l3.3-3.2A11.9 11.9 0 0 0 12 0 12 12 0 0 0 1.3 6.3l4.1 2.8C6.4 6.4 9 4.8 12 4.8z"/></svg></span>
+              <span class="name">Google</span><span class="sub">Search the web</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9tb3RoZXJmcnVua2VyLmNhL2FwcC8" style="--tile-bg:#232323;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15l1.7-5.2A2 2 0 0 1 6.6 8.4h10.8a2 2 0 0 1 1.9 1.4L21 15"/><rect x="3" y="15" width="18" height="4.5" rx="1"/><circle cx="7.5" cy="21" r="1.4" fill="#ffffff" stroke="none"/><circle cx="16.5" cy="21" r="1.4" fill="#ffffff" stroke="none"/></svg></span>
+              <span class="name">MotherFrunker</span><span class="sub">Fullscreen browser helper</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cuZmxpZ2h0cmFkYXIyNC5jb20" style="--tile-bg:#0b2a4a;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="#f7c948" aria-hidden="true"><path d="M21.5 15.5v-2l-8.5-5V3.2a1.2 1.2 0 0 0-2 0v5.3l-8.5 5v2l8.5-2.6v5.4l-2.3 1.7v1.5l3.3-1 3.3 1V20L13 18.3v-5.4z"/></svg></span>
+              <span class="name">Flightradar24</span><span class="sub">Live flight tracking</span>
+            </a>
+          </div>
+        </section>
+        <section aria-labelledby="h-road">
+          <h2 id="h-road">On the road <span class="count">Trips &amp; charging</span></h2>
+          <div class="grid">
+            <a class="tile" href="#/go/aHR0cHM6Ly9hYmV0dGVycm91dGVwbGFubmVyLmNvbQ" style="--tile-bg:#0e2a47;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#4fc3f7" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="5.5" cy="18.5" r="2.6"/><path d="M8 18.5h7.5a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h1.5"/><path d="M15.5 2.8 18.6 6l-3.1 3.2c-1.9-2-3-4.1-3.1-6z" fill="#4fc3f7" stroke="none" transform="translate(2.4 -0.6) scale(0.92)"/></svg></span>
+              <span class="name">A Better Route Planner</span><span class="sub">EV trips with charging stops</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cucGx1Z3NoYXJlLmNvbQ" style="--tile-bg:#3e7a1e;--tile-ink:#ffffff">
+              <span class="mark"><svg width="28" height="30" viewBox="0 0 24 26" fill="#ffffff" aria-hidden="true"><path d="M13.4 1 4.5 14.2h5.6L8.6 25l8.9-13.2h-5.6z"/></svg></span>
+              <span class="name">PlugShare</span><span class="sub">Find chargers anywhere</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cudGVzbGEuY29tL2ZpbmR1cw" style="--tile-bg:#17181b;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="22" viewBox="0 0 32 22" fill="#e82127" aria-hidden="true"><path d="M16 5.2 17.6 2h11.2c.4 1 .6 2 .7 3.1zM2.5 5.1C2.6 4 2.8 3 3.2 2h11.2L16 5.2zM16 7.4l2.6 14.4h-2.4L16 20.6l-.2 1.2H13.4z" transform="scale(0.96)"/></svg></span>
+              <span class="name">Tesla Find Us</span><span class="sub">Superchargers &amp; service centers</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cuZ29vZ2xlLmNvbS9tYXBz" style="--tile-bg:#ffffff;--tile-ink:#1f2124">
+              <span class="mark"><svg width="24" height="30" viewBox="0 0 24 30" fill="#ea4335" aria-hidden="true"><path d="M12 1a8.5 8.5 0 0 0-8.5 8.5C3.5 15.7 12 29 12 29s8.5-13.3 8.5-19.5A8.5 8.5 0 0 0 12 1zm0 12.4a3.9 3.9 0 1 1 0-7.8 3.9 3.9 0 0 1 0 7.8z"/></svg></span>
+              <span class="name">Google Maps</span><span class="sub">Places, traffic &amp; directions</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cuY2hhcmdlcG9pbnQuY29t" style="--tile-bg:#8cc63f;--tile-ink:#10200a">
+              <span class="mark"><svg width="28" height="30" viewBox="0 0 24 26" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 2v6M17 2v6M5 8h14v3a7 7 0 0 1-14 0z"/><path d="M12 18v6"/></svg></span>
+              <span class="name">ChargePoint</span><span class="sub">Charging network &amp; map</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cuZWxlY3RyaWZ5YW1lcmljYS5jb20" style="--tile-bg:#003da5;--tile-ink:#ffffff">
+              <span class="mark"><svg width="28" height="30" viewBox="0 0 24 26" fill="#ffffff" aria-hidden="true"><path d="M13.4 1 4.5 14.2h5.6L8.6 25l8.9-13.2h-5.6z"/></svg></span>
+              <span class="name">Electrify America</span><span class="sub">Fast charging stations</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9zdXBlcmNoYXJnZS5pbmZv" style="--tile-bg:#cc0000;--tile-ink:#ffffff">
+              <span class="mark"><svg width="28" height="30" viewBox="0 0 24 26" aria-hidden="true"><path d="M12 1a7.5 7.5 0 0 0-7.5 7.5C4.5 14 12 25 12 25s7.5-11 7.5-16.5A7.5 7.5 0 0 0 12 1z" fill="#ffffff"/><path d="M13 6.2 9.4 12h2.3l-1 4 3.9-5.8h-2.4z" fill="#cc0000"/></svg></span>
+              <span class="name">Supercharge.info</span><span class="sub">Supercharger map &amp; changes</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly90ZXNsYXdhemUuZ2l0aHViLmlvLw" style="--tile-bg:#2b3a67;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="#ffffff" aria-hidden="true"><path d="M12 2 19 21l-7-4-7 4z"/></svg></span>
+              <span class="name">TeslaWaze</span><span class="sub">Waze alerts on the big screen</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly93d3cud2luZHkuY29t" style="--tile-bg:#0e7c86;--tile-ink:#ffffff">
+              <span class="mark"><svg width="32" height="24" viewBox="0 0 28 20" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M2 6h13a3.5 3.5 0 1 0-3.4-4.4M2 11h18a3.5 3.5 0 1 1-3.4 4.4M2 16h9"/></svg></span>
+              <span class="name">Windy</span><span class="sub">Weather radar &amp; forecast maps</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9mYXN0LmNvbQ" style="--tile-bg:#e50914;--tile-ink:#ffffff">
+              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4.2-5.2"/><circle cx="12" cy="15" r="1.6" fill="#ffffff" stroke="none"/><path d="M4 19h16"/></svg></span>
+              <span class="name">Fast.com</span><span class="sub">Connection speed test</span>
+            </a>
+          </div>
+        </section>
+      </main>
+
+      <footer>
+        <span>For use while parked or charging.</span>
+        <span>Runs entirely in the truck's web browser. Sign in on each service's own page, the same as on your phone.</span>
+      </footer>
+    </div>
+
+    <div class="opening" id="opening" aria-live="polite">Opening…</div>
+
+    <div class="dock">
+      <button class="btn" type="button" data-fs aria-label="Go fullscreen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+        <span class="fs-label">Go Fullscreen</span>
+      </button>
+    </div>
+
+    <script>
+      (function () {
+        // --- Encoded go-router (TeslaPlay-style): tiles link to #/go/<base64url> ---
+        function b64urlDecode(str) {
+          var s = String(str).replace(/-/g, '+').replace(/_/g, '/');
+          while (s.length % 4) s += '=';
+          try { return decodeURIComponent(escape(atob(s))); } catch (e) { return atob(s); }
+        }
+        function routeFromHash() {
+          var h = location.hash || '';
+          if (h.indexOf('#/go/') !== 0) return false;
+          var payload = h.slice(5).split(/[?#]/)[0];
+          if (!payload) return false;
+          var dest;
+          try { dest = b64urlDecode(payload); } catch (e) { return false; }
+          if (!/^https?:\/\//i.test(dest)) return false;
+          var el = document.getElementById('opening');
+          if (el) el.classList.add('show');
+          location.replace(dest);
+          return true;
+        }
+        // Route immediately if the page was loaded with a go-hash.
+        if (routeFromHash()) return;
+        window.addEventListener('hashchange', function () { routeFromHash(); });
+
+        var timeEl = document.getElementById('clockTime');
+        var dateEl = document.getElementById('clockDate');
+        function tick() {
+          var now = new Date();
+          timeEl.textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+          dateEl.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+        }
+        tick();
+        setInterval(tick, 15000);
+
+        var fsBtns = document.querySelectorAll('[data-fs]');
+        function toggleFullscreen() {
+          if (document.fullscreenElement) {
+            document.exitFullscreen();
+          } else if (document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen().catch(function () {});
+          }
+        }
+        for (var i = 0; i < fsBtns.length; i++) {
+          fsBtns[i].addEventListener('click', toggleFullscreen);
+        }
+        document.addEventListener('fullscreenchange', function () {
+          var label = document.fullscreenElement ? 'Exit Fullscreen' : 'Go Fullscreen';
+          var labels = document.querySelectorAll('.fs-label');
+          for (var j = 0; j < labels.length; j++) { labels[j].textContent = label; }
+        });
+
+        // Tile clicks go through the same router so the hash updates first,
+        // then the router decodes and replaces to the destination.
+        var tiles = document.querySelectorAll('a.tile[href^="#/go/"]');
+        for (var t = 0; t < tiles.length; t++) {
+          tiles[t].addEventListener('click', function (e) {
+            var href = this.getAttribute('href');
+            if (!href || href.indexOf('#/go/') !== 0) return;
+            e.preventDefault();
+            if (location.hash === href) {
+              routeFromHash();
+            } else {
+              location.hash = href.slice(1);
+            }
+          });
+        }
+
+        document.getElementById('searchForm').addEventListener('submit', function (e) {
+          e.preventDefault();
+          var q = document.getElementById('searchInput').value.trim();
+          if (!q) return;
+          var looksLikeUrl = !/\s/.test(q) && /\.[a-z]{2,}/i.test(q);
+          if (looksLikeUrl) {
+            window.location.href = /^https?:\/\//i.test(q) ? q : 'https://' + q;
+          } else {
+            window.location.href = 'https://www.google.com/search?q=' + encodeURIComponent(q);
+          }
+        });
+      })();
+    </script>
+  </body>
 </html>

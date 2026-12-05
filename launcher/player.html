@@ -3,194 +3,914 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
 <title>Mac Stream · BeansBuild</title>
 <style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #000; color: #f5f5f4; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
-  #wrap { display: flex; flex-direction: column; height: 100%; }
-  #stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
-  canvas { max-width: 100%; max-height: 100%; width: auto; height: auto; background: #000; }
-  #bar { display: flex; align-items: center; gap: 14px; padding: 12px 18px; background: #111; border-top: 1px solid #262626; }
-  button { font-size: 19px; font-weight: 600; padding: 12px 26px; border-radius: 12px; border: 1px solid #3f3f46; cursor: pointer; background: #e11d48; color: #fff; border-color: #e11d48; }
-  button.ghost { background: #1c1c1e; color: #f5f5f4; border-color: #3f3f46; }
-  #status { font-size: 15px; color: #a1a1aa; }
-  #live { width: 11px; height: 11px; border-radius: 50%; background: #52525b; flex: none; }
-  #live.on { background: #22c55e; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #0b0b0c; color: #f5f5f4; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+  .hidden { display: none !important; }
+
+  /* ---- library ---- */
+  #library { min-height: 100%; padding: 28px clamp(18px, 4vw, 56px) 60px; }
+  #libHead { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
+  #libHead h1 { font-size: 30px; font-weight: 650; margin: 0; letter-spacing: .01em; }
+  #libStatus { color: #a1a1aa; font-size: 16px; margin-right: auto; }
+  .pill { font-size: 18px; font-weight: 600; padding: 0 24px; height: 60px; border-radius: 14px; background: #1c1c1e; border: 1px solid #3f3f46; display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .pill:active { background: #2a2a2e; }
+  .pill.accent { background: #e11d48; border-color: #e11d48; color: #fff; }
+  h2 { font-size: 15px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase; color: #a1a1aa; margin: 34px 0 14px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+  .tile { display: flex; flex-direction: column; text-align: left; background: #18181b; border: 1px solid #27272a; border-radius: 16px; overflow: hidden; min-height: 150px; }
+  .tile:active { background: #232326; border-color: #52525b; }
+  .tile:focus-visible { outline: 3px solid #f5f5f4; outline-offset: 2px; }
+  .thumb { position: relative; width: 100%; aspect-ratio: 16 / 9; background: linear-gradient(140deg, #2b2b31, #151517); display: flex; align-items: center; justify-content: center; font-size: 54px; font-weight: 700; color: #52525b; overflow: hidden; }
+  .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .thumb .badge { position: absolute; left: 10px; top: 10px; background: #e11d48; color: #fff; font-size: 13px; font-weight: 700; letter-spacing: .08em; padding: 4px 9px; border-radius: 7px; text-transform: uppercase; }
+  .thumb .prog { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(255,255,255,.18); }
+  .thumb .prog i { display: block; height: 100%; background: #e11d48; }
+  .tile .name { font-size: 20px; font-weight: 600; padding: 12px 14px 2px; line-height: 1.2; overflow-wrap: anywhere; }
+  .tile .meta { font-size: 15px; color: #a1a1aa; padding: 0 14px 14px; }
+  #empty { color: #a1a1aa; font-size: 18px; line-height: 1.5; max-width: 760px; }
+  #empty code { background: #1c1c1e; padding: 2px 7px; border-radius: 6px; color: #e4e4e7; }
+  #urlForm { display: flex; gap: 12px; margin-top: 40px; max-width: 900px; }
+  #urlForm input { flex: 1; min-width: 0; height: 60px; font: inherit; font-size: 18px; padding: 0 18px; border-radius: 14px; border: 1px solid #3f3f46; background: #121214; color: #fff; }
+  #libFoot { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
+
+  /* ---- player ---- */
+  #player { position: fixed; inset: 0; background: #000; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #screen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #ui { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; background: linear-gradient(to bottom, rgba(0,0,0,.72), rgba(0,0,0,0) 26%, rgba(0,0,0,0) 62%, rgba(0,0,0,.82)); transition: opacity .25s; }
+  #player.hideui #ui { opacity: 0; pointer-events: none; }
+  #player.hideui { cursor: none; }
+  #top { display: flex; align-items: center; gap: 16px; padding: 18px 22px; }
+  #title { font-size: 24px; font-weight: 600; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #stats { font-size: 13px; color: #a1a1aa; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .ctl { height: 64px; min-width: 64px; padding: 0 20px; border-radius: 16px; background: rgba(40,40,44,.82); border: 1px solid rgba(255,255,255,.16); font-size: 19px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+  .ctl:active { background: rgba(90,90,96,.9); }
+  .ctl[disabled] { opacity: .35; pointer-events: none; }
+  .ctl svg { width: 26px; height: 26px; flex: none; }
+  #mid { display: flex; align-items: center; justify-content: center; gap: clamp(24px, 6vw, 80px); }
+  #mid .ctl { height: 104px; min-width: 124px; border-radius: 28px; font-size: 27px; }
+  #playBtn.ctl { min-width: 148px; height: 124px; background: rgba(225,29,72,.92); border-color: transparent; }
+  #playBtn svg { width: 56px; height: 56px; }
+  #bottom { display: flex; align-items: center; gap: 18px; padding: 10px 22px 22px; }
+  .time { font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 86px; }
+  #durText { text-align: right; color: #d4d4d8; }
+  #scrub { position: relative; flex: 1; height: 64px; cursor: pointer; }
+  #scrub .rail { position: absolute; left: 0; right: 0; top: 27px; height: 10px; border-radius: 5px; background: rgba(255,255,255,.25); overflow: hidden; }
+  #scrubFill { height: 100%; width: 0; background: #e11d48; }
+  #scrubKnob { position: absolute; top: 16px; left: 0; width: 32px; height: 32px; margin-left: -16px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.6); }
+  #scrub.off { opacity: .35; pointer-events: none; }
+  #spinner { position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%; border: 7px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin .9s linear infinite; pointer-events: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: rgba(0,0,0,.78); padding: 30px; text-align: center; }
+  #msgText { font-size: 26px; font-weight: 600; max-width: 900px; overflow-wrap: anywhere; }
+  #msgBtns { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
 </style>
 </head>
 <body>
-<div id="wrap">
-  <div id="stage"><canvas id="screen" width="1280" height="720"></canvas></div>
-  <div id="bar">
-    <div id="live"></div>
-    <button id="playBtn">Play</button>
-    <button id="fsBtn" class="ghost">Fullscreen</button>
-    <span id="status">Stopped. The picture is decoded on the Mac and drawn here frame by frame. Sound runs on its own path.</span>
+
+<div id="library">
+  <div id="libHead">
+    <h1>Mac Stream</h1>
+    <span id="libStatus">Loading…</span>
+    <button class="pill" id="libRefresh">Refresh</button>
+    <button class="pill" data-fs>Fullscreen</button>
   </div>
+  <div id="nowWrap" class="hidden"><h2 id="nowHead">Now playing</h2><div class="grid" id="nowGrid"></div></div>
+  <div id="contWrap" class="hidden"><h2>Continue watching</h2><div class="grid" id="contGrid"></div></div>
+  <div id="allWrap" class="hidden"><h2>Library</h2><div class="grid" id="allGrid"></div></div>
+  <div id="empty" class="hidden"></div>
+  <form id="urlForm" autocomplete="off">
+    <input id="urlInput" type="text" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="Or paste a video / stream URL (https://…)">
+    <button class="pill accent" type="submit">Play URL</button>
+  </form>
+  <div id="libFoot"><button class="pill" id="testBtn">Test pattern</button></div>
 </div>
+
+<div id="player" class="hidden">
+  <canvas id="screen" width="1280" height="720"></canvas>
+  <div id="spinner" class="hidden"></div>
+  <div id="ui">
+    <div id="top">
+      <button class="ctl" id="backBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Library</button>
+      <div id="title"></div>
+      <div id="stats"></div>
+      <button class="ctl" id="restartBtn">Start over</button>
+      <button class="ctl" data-fs><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+    </div>
+    <div id="mid">
+      <button class="ctl" id="rewBtn" aria-label="Back 30 seconds">−30</button>
+      <button class="ctl" id="playBtn" aria-label="Play or pause"></button>
+      <button class="ctl" id="fwdBtn" aria-label="Forward 30 seconds">+30</button>
+    </div>
+    <div id="bottom">
+      <div class="time" id="posText">0:00</div>
+      <div id="scrub"><div class="rail"><div id="scrubFill"></div></div><div id="scrubKnob"></div></div>
+      <div class="time" id="durText"></div>
+    </div>
+  </div>
+  <div id="msg" class="hidden"><div id="msgText"></div><div id="msgBtns"></div></div>
+</div>
+
 <script>
 (function () {
+  "use strict";
+  // ------------------------------------------------------------ plumbing
   var params = new URLSearchParams(location.search);
-  var BASE = (params.get("server") || (location.protocol + "//" + location.host)).replace(/\/$/, "");
-  var canvas = document.getElementById("screen");
-  var ctx = canvas.getContext("2d");
-  var statusEl = document.getElementById("status");
-  var liveEl = document.getElementById("live");
-  var playBtn = document.getElementById("playBtn");
-  var running = false;
-  var mode = "none";
+  var HERE = location.protocol + "//" + location.host;
+  var BASE = (params.get("server") || HERE).replace(/\/$/, "");
+  var SAME = BASE === HERE;
+  var KEY = params.get("k") || "";
+  var FORCE = params.get("mode") || "";               // ?mode=jpeg forces the fallback
+  var CID = Math.random().toString(36).slice(2, 10);
+  var RATE = 22050, BPS = RATE * 2;
+  var MAX_LEAD = 0.8;        // never schedule audio further ahead than this
+  var REANCHOR = 0.25;       // after an underrun, restart audio this far ahead
+  var MAX_DECODED = 8;       // decoded VideoFrames held at once (decoders have small pools)
+  // ?av=MS shifts the picture against the sound (positive = picture later), for audio
+  // paths whose delay the browser does not report. Remembered on this device.
+  var AV_SHIFT = 0;
+  try {
+    if (params.get("av") !== null) localStorage.setItem("bb_av", String(parseFloat(params.get("av")) || 0));
+    AV_SHIFT = (parseFloat(localStorage.getItem("bb_av")) || 0) / 1000;
+  } catch (e) { AV_SHIFT = (parseFloat(params.get("av")) || 0) / 1000; }
+
+  function $(id) { return document.getElementById(id); }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function rawUrl(path, q) {
+    var u = new URLSearchParams();
+    for (var k in q) if (q[k] !== null && q[k] !== undefined) u.set(k, q[k]);
+    if (KEY) u.set("k", KEY);
+    var s = u.toString();
+    return BASE + path + (s ? "?" + s : "");
+  }
+  function get(path, q, signal) {
+    q = q || {}; q.c = CID;
+    var o = { cache: "no-store", credentials: SAME ? "same-origin" : "include" };
+    if (signal) o.signal = signal;
+    return fetch(rawUrl(path, q), o);
+  }
+  async function getJSON(path, q) {
+    var r = await get(path, q);
+    if (r.status === 401) { needAuth(); throw new Error("Access token needed"); }
+    var d = null;
+    try { d = await r.json(); } catch (e) {}
+    if (!r.ok || !d) throw new Error((d && d.error) || ("Server said " + r.status));
+    return d;
+  }
+  function needAuth() {
+    if (SAME) location.href = "/login?next=" + encodeURIComponent(location.pathname + location.search);
+    else showMsg("This server needs the access token: add &k=TOKEN to this page's address.", []);
+  }
+  function fmt(t) {
+    if (t === null || t === undefined || isNaN(t)) return "";
+    t = Math.max(0, Math.floor(t));
+    var h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60;
+    return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (s < 10 ? "0" : "") + s;
+  }
+  function fmtSize(n) { return n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1048576)) + " MB"; }
+
+  // ------------------------------------------------------------ state
+  var canvas = $("screen"), ctx2d = canvas.getContext("2d");
+  var gen = 0;                 // playback token: every loop carries the value it was started with
+  var net = null;              // AbortController for the current loops
+  var baseMode = "jpeg", mode = "none";
   var fps = 24;
-  var framesDrawn = 0;
-  var statTimer = null;
-  function setStatus(t) { statusEl.textContent = t; }
-  var pendingBitmap = null;
-  var pendingFrame = null;
-  function drawLoop() {
-    if (pendingFrame) {
-      var f = pendingFrame; pendingFrame = null;
-      try { ctx.drawImage(f, 0, 0, canvas.width, canvas.height); } catch (e) {}
-      f.close(); framesDrawn++;
-    } else if (pendingBitmap) {
-      var b = pendingBitmap; pendingBitmap = null;
-      try { ctx.drawImage(b, 0, 0, canvas.width, canvas.height); } catch (e) {}
-      if (b.close) b.close(); framesDrawn++;
-    }
-    if (running) requestAnimationFrame(drawLoop);
-  }
-  var audioCtx = null, nextTime = 0, audioAbort = null;
-  function startAudio() {
-    stopAudio();
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    nextTime = audioCtx.currentTime + 0.15;
-    audioAbort = new AbortController();
-    fetch(BASE + "/audio", { signal: audioAbort.signal }).then(function (resp) {
-      var reader = resp.body.getReader();
-      var leftover = null;
-      function pump() {
-        reader.read().then(function (res) {
-          if (res.done || !running) return;
-          var data = res.value;
-          if (leftover) { var merged = new Uint8Array(leftover.length + data.length); merged.set(leftover); merged.set(data, leftover.length); data = merged; leftover = null; }
-          if (data.length % 2) { leftover = data.slice(data.length - 1); data = data.slice(0, data.length - 1); }
-          var n = data.length / 2;
-          var buf = audioCtx.createBuffer(1, n, 22050);
-          var ch = buf.getChannelData(0);
-          var view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-          for (var i = 0; i < n; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
-          var src = audioCtx.createBufferSource(); src.buffer = buf; src.connect(audioCtx.destination);
-          if (nextTime < audioCtx.currentTime) nextTime = audioCtx.currentTime + 0.05;
-          src.start(nextTime); nextTime += buf.duration; pump();
-        }).catch(function () {});
+  var cur = { src: null, title: "", sid: -1, offset: 0, duration: null, seekable: false, loop: false };
+  var ui = { view: "library", playing: false, busy: false, pausedPos: 0, seekTarget: null, dragging: false };
+  var streamEnded = false, endedAt = 0;
+  var tickTimer = null, tickN = 0, hideTimer = null, seekTimer = null, playSeq = 0;
+  var framesDrawn = 0, lastDrawn = 0, drawRate = 0, lastLag = 0, lateFrames = 0, lateSecs = 0, liveJumps = 0;
+
+  // ------------------------------------------------------------ playback clock
+  // The audio hardware is the master clock. Each time audio is (re)started
+  // or a gap is introduced we record an anchor: "AudioContext time X plays
+  // media time Y". mediaNow() extrapolates from the anchor now in effect.
+  var audioCtx = null, sessGain = null, nextTime = 0, anchors = [];
+  var agen = 0, audioAbort = null, audioMode = "stream", audioDelay = 1.5;
+  var audioDead = false, audioDeadline = 0, perfAnchor = null, jpegAnchor = null;
+
+  function ensureAudio() {              // call from a tap, so the context may start
+    try {
+      if (!audioCtx) {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return false;
+        audioCtx = new AC();
       }
-      pump();
-    }).catch(function () {});
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      return true;
+    } catch (e) { return false; }
   }
-  function stopAudio() {
-    if (audioAbort) { try { audioAbort.abort(); } catch (e) {} audioAbort = null; }
-    if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+  function audioClock() {
+    if (!audioCtx || !anchors.length || audioCtx.state !== "running") return null;
+    var now = audioCtx.currentTime;
+    while (anchors.length > 1 && anchors[1].ctx <= now) anchors.shift();
+    var a = anchors[0];
+    return a.media + (now - a.ctx) - (audioCtx.outputLatency || audioCtx.baseLatency || 0) - AV_SHIFT;
   }
+  function mediaNow() {                 // seconds since the session's time 0, or null
+    var a = audioClock();
+    if (a !== null) return a;
+    if (perfAnchor) return perfAnchor.m + (performance.now() - perfAnchor.t) / 1000;
+    return null;
+  }
+  function currentPos() {               // position within the title, seconds
+    if (!ui.playing) return ui.pausedPos;
+    var m = mediaNow();
+    if (m === null && jpegAnchor) m = jpegAnchor.m + (performance.now() - jpegAnchor.t) / 1000;
+    var p = cur.offset + Math.max(0, m || 0);
+    if (cur.duration) p = cur.loop ? p % cur.duration : Math.min(p, cur.duration);
+    return p;
+  }
+
+  // ------------------------------------------------------------ audio
+  function schedulePcm(u8, mediaStart) {   // u8: whole s16le samples starting at mediaStart
+    var n = u8.length >> 1;
+    if (!n || !audioCtx) return;
+    var now = audioCtx.currentTime, fresh = false;
+    if (nextTime < now + 0.02) { nextTime = now + REANCHOR; fresh = true; }      // first chunk or underrun
+    else if (nextTime - now > MAX_LEAD) { schedulePcm.gap = true; return; }     // too far ahead: drop
+    var buf = audioCtx.createBuffer(1, n, RATE);
+    var ch = buf.getChannelData(0);
+    var view = new DataView(u8.buffer, u8.byteOffset, n * 2);
+    for (var i = 0; i < n; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
+    var src = audioCtx.createBufferSource();
+    src.buffer = buf; src.connect(sessGain);
+    src.start(nextTime);
+    if (fresh || schedulePcm.gap || !anchors.length) {
+      anchors.push({ ctx: nextTime, media: mediaStart });
+      if (anchors.length > 32) anchors.shift();
+      schedulePcm.gap = false;
+    }
+    nextTime += n / RATE;
+  }
+  function sessionMoved(resp, my) {      // true when the server is on another session
+    var sid = resp.headers.get("X-Session");
+    if (resp.status === 409 || (sid !== null && parseInt(sid, 10) !== cur.sid)) { rejoin(my); return true; }
+    return false;
+  }
+  async function audioStream(my, mine) {
+    audioAbort = new AbortController();
+    var resp = await get("/audio", { s: cur.sid, d: audioDelay }, audioAbort.signal);
+    if (my !== gen || mine !== agen) return;
+    if (sessionMoved(resp, my)) return;
+    if (!resp.ok) throw new Error("audio " + resp.status);
+    if (!resp.body || !resp.body.getReader) { audioMode = "poll"; return; }
+    var t0 = parseFloat(resp.headers.get("X-Audio-T")) || 0;
+    var reader = resp.body.getReader(), bytes = 0, carry = null, got = false;
+    // a proxy that buffers the whole response would starve us: fall back to polling
+    var guard = setTimeout(function () { if (!got && mine === agen) { audioMode = "poll"; try { audioAbort.abort(); } catch (e) {} } }, (audioDelay + 5) * 1000);
+    try {
+      for (;;) {
+        var r = await reader.read();
+        if (r.done) break;
+        if (my !== gen || mine !== agen) { try { reader.cancel(); } catch (e) {} return; }
+        got = true;
+        var data = r.value;
+        if (carry) { var m = new Uint8Array(carry.length + data.length); m.set(carry); m.set(data, carry.length); data = m; carry = null; }
+        if (data.length & 1) { carry = data.slice(data.length - 1); data = data.subarray(0, data.length - 1); }
+        schedulePcm(data, t0 + bytes / BPS);
+        bytes += data.length;
+      }
+    } finally { clearTimeout(guard); }
+  }
+  async function audioPoll(my, mine) {
+    var from = null;
+    while (my === gen && mine === agen) {
+      audioAbort = new AbortController();
+      var resp = await get("/audio", { poll: 1, s: cur.sid, d: audioDelay, from: from }, audioAbort.signal);
+      if (my !== gen || mine !== agen) return;
+      if (sessionMoved(resp, my)) return;
+      if (resp.status === 200) {
+        var t = parseFloat(resp.headers.get("X-Audio-T")) || 0;
+        var buf = new Uint8Array(await resp.arrayBuffer());
+        if (my !== gen || mine !== agen) return;
+        schedulePcm(buf, t);
+      } else if (resp.status !== 204) throw new Error("audio " + resp.status);
+      var nx = parseInt(resp.headers.get("X-Audio-Next"), 10);
+      from = isNaN(nx) ? null : nx;
+      if (resp.status === 204 && resp.headers.get("X-Stream-State") === "ended") return;
+    }
+  }
+  async function runAudio(my) {
+    var mine = ++agen, fails = 0;
+    anchors = []; nextTime = 0; schedulePcm.gap = false;
+    if (!ensureAudio()) { audioDead = true; return; }
+    if (sessGain) { try { sessGain.disconnect(); } catch (e) {} }
+    sessGain = audioCtx.createGain(); sessGain.connect(audioCtx.destination);
+    while (my === gen && mine === agen && !streamEnded) {
+      try {
+        if (audioMode === "stream") await audioStream(my, mine); else await audioPoll(my, mine);
+        fails = 0;
+      } catch (e) {
+        if (my !== gen || mine !== agen) return;
+        if (++fails >= 3 && !anchors.length) audioDead = true;
+      }
+      await sleep(fails ? 800 : 250);
+    }
+  }
+  function restartAudio(my) {            // keep the clock running while audio reconnects
+    var m = mediaNow();
+    if (m !== null) perfAnchor = { m: m, t: performance.now() };
+    agen++;
+    if (audioAbort) { try { audioAbort.abort(); } catch (e) {} }
+    runAudio(my);
+  }
+
+  // ------------------------------------------------------------ H.264 via WebCodecs
+  var decoder = null, decoderKey = "", waitKey = true;
+  var pending = [];          // encoded access units waiting to be decoded, in order
+  var frames = [];           // decoded VideoFrames, ordered by timestamp
+  var posterDrawn = false, fedChunks = 0, decodedFrames = 0, firstFeedAt = 0;
+
   function splitNals(u8) {
-    var nals = [], i = 0, start = -1, hdr = -1;
+    var nals = [], hdr = -1, i;
     for (i = 0; i + 2 < u8.length; i++) {
       if (u8[i] === 0 && u8[i + 1] === 0 && u8[i + 2] === 1) {
-        if (start >= 0) nals.push(u8.subarray(hdr, i - (i > 0 && u8[i - 1] === 0 ? 1 : 0)));
-        var sc = (i > 0 && u8[i - 1] === 0) ? i - 1 : i;
-        start = sc; hdr = i + 3; i += 2;
+        if (hdr >= 0) nals.push(u8.subarray(hdr, i - (u8[i - 1] === 0 ? 1 : 0)));
+        hdr = i + 3; i += 2;
       }
     }
-    if (start >= 0) nals.push(u8.subarray(hdr));
+    if (hdr >= 0) nals.push(u8.subarray(hdr));
     return nals;
   }
   function buildAvcC(sps, pps) {
-    var out = new Uint8Array(11 + sps.length + pps.length); var o = 0;
+    var out = new Uint8Array(11 + sps.length + pps.length), o = 0;
     out[o++] = 1; out[o++] = sps[1]; out[o++] = sps[2]; out[o++] = sps[3]; out[o++] = 0xFF; out[o++] = 0xE1;
     out[o++] = (sps.length >> 8) & 0xFF; out[o++] = sps.length & 0xFF; out.set(sps, o); o += sps.length;
-    out[o++] = 1; out[o++] = (pps.length >> 8) & 0xFF; out[o++] = pps.length & 0xFF; out.set(pps, o); return out;
+    out[o++] = 1; out[o++] = (pps.length >> 8) & 0xFF; out[o++] = pps.length & 0xFF; out.set(pps, o);
+    return out;
   }
   function hexByte(b) { return ("0" + b.toString(16)).slice(-2); }
-  var decoder = null, frameCounter = 0, waitingForKey = false;
-  function feedSegment(u8) {
-    var nals = splitNals(u8); var i, nal, t;
-    if (!decoder) {
-      var sps = null, pps = null;
-      for (i = 0; i < nals.length; i++) { t = nals[i][0] & 0x1F; if (t === 7) sps = nals[i]; if (t === 8) pps = nals[i]; }
-      if (!sps || !pps) return;
-      decoder = new VideoDecoder({
-        output: function (frame) { if (pendingFrame) { try { pendingFrame.close(); } catch (e) {} } pendingFrame = frame; },
-        error: function (e) { fallBackToJpeg("decoder error"); }
+  function sig(u8) { var s = ""; for (var i = 0; i < u8.length; i++) s += hexByte(u8[i]); return s; }
+
+  function configureDecoder(sps, pps, my) {
+    closeDecoder();
+    try {
+      var d = new VideoDecoder({
+        output: function (frame) {
+          if (d !== decoder || my !== gen) { frame.close(); return; }
+          decodedFrames++;
+          var i = frames.length;
+          while (i > 0 && frames[i - 1].timestamp > frame.timestamp) i--;
+          frames.splice(i, 0, frame);
+        },
+        error: function (e) { if (d === decoder) fallBackToJpeg("decoder error: " + (e && e.message)); }
       });
-      decoder.configure({ codec: "avc1." + hexByte(sps[1]) + hexByte(sps[2]) + hexByte(sps[3]), description: buildAvcC(sps, pps), optimizeForLatency: true });
-    }
-    var aus = [], cur = null;
+      d.configure({ codec: "avc1." + hexByte(sps[1]) + hexByte(sps[2]) + hexByte(sps[3]), description: buildAvcC(sps, pps), optimizeForLatency: true });
+      decoder = d; waitKey = true;
+      return true;
+    } catch (e) { fallBackToJpeg("decoder setup failed: " + e.message); return false; }
+  }
+  function closeDecoder() {
+    if (decoder) { var d = decoder; decoder = null; try { d.close(); } catch (e) {} }
+    decoderKey = "";
+  }
+  function dropFrames() {
+    for (var i = 0; i < frames.length; i++) { try { frames[i].close(); } catch (e) {} }
+    frames = []; pending = [];
+  }
+
+  function feedSegment(u8, startSec, my) {
+    var nals = splitNals(u8), sps = null, pps = null, i, t, nal;
     for (i = 0; i < nals.length; i++) {
-      nal = nals[i]; t = nal[0] & 0x1F;
-      if (t === 9) { if (cur) aus.push(cur); cur = { key: false, parts: [] }; continue; }
-      if (!cur) cur = { key: false, parts: [] };
-      if (t === 5) cur.key = true;
-      if (t === 7 || t === 8) continue;
-      cur.parts.push(nal);
+      if (!nals[i].length) continue;
+      t = nals[i][0] & 0x1F;
+      if (t === 7 && !sps) sps = nals[i]; else if (t === 8 && !pps) pps = nals[i];
     }
-    if (cur) aus.push(cur);
+    if (sps && pps) {
+      var key = sig(sps) + "/" + sig(pps);
+      if (key !== decoderKey) { if (!configureDecoder(sps, pps, my)) return; decoderKey = key; }
+    }
+    if (!decoder) return;
+    // group NAL units into access units (one picture each): a new one starts at
+    // an access unit delimiter, or at a slice whose first_mb_in_slice is 0
+    var aus = [], au = null;
+    for (i = 0; i < nals.length; i++) {
+      nal = nals[i];
+      if (!nal.length) continue;
+      t = nal[0] & 0x1F;
+      if (t === 9) { if (au && au.parts.length) aus.push(au); au = { key: false, vcl: false, parts: [] }; continue; }
+      if (t === 7 || t === 8) continue;
+      var vcl = (t === 1 || t === 5);
+      if (vcl && au && au.vcl && nal.length > 1 && (nal[1] & 0x80)) { aus.push(au); au = null; }
+      if (!au) au = { key: false, vcl: false, parts: [] };
+      if (t === 5) au.key = true;
+      if (vcl) au.vcl = true;
+      au.parts.push(nal);
+    }
+    if (au && au.parts.length) aus.push(au);
+    var k = 0;
     for (i = 0; i < aus.length; i++) {
-      var au = aus[i];
-      var ts = Math.round(frameCounter * 1000000 / fps); frameCounter++;
-      if (!au.parts.length) continue;
-      if (waitingForKey && !au.key) continue;
-      if (decoder.decodeQueueSize > 4 && !au.key) { waitingForKey = true; continue; }
-      if (au.key) waitingForKey = false;
+      au = aus[i];
+      if (!au.vcl) continue;
       var size = 0, j;
       for (j = 0; j < au.parts.length; j++) size += 4 + au.parts[j].length;
       var data = new Uint8Array(size), o = 0;
-      for (j = 0; j < au.parts.length; j++) { var p = au.parts[j]; data[o++] = (p.length >>> 24) & 0xFF; data[o++] = (p.length >>> 16) & 0xFF; data[o++] = (p.length >>> 8) & 0xFF; data[o++] = p.length & 0xFF; data.set(p, o); o += p.length; }
-      try { decoder.decode(new EncodedVideoChunk({ type: au.key ? "key" : "delta", timestamp: ts, duration: Math.round(1000000 / fps), data: data })); } catch (e) { fallBackToJpeg("decode failed"); return; }
+      for (j = 0; j < au.parts.length; j++) {
+        var p = au.parts[j];
+        data[o++] = (p.length >>> 24) & 0xFF; data[o++] = (p.length >>> 16) & 0xFF; data[o++] = (p.length >>> 8) & 0xFF; data[o++] = p.length & 0xFF;
+        data.set(p, o); o += p.length;
+      }
+      pending.push({ key: au.key, ts: Math.round((startSec + k / fps) * 1e6), data: data });
+      k++;
+    }
+    if (!firstFeedAt) firstFeedAt = performance.now();
+    // if nothing is consuming (clock not started), keep only the newest ~6 s
+    if (pending.length > fps * 8) {
+      var cut = pending.length - fps * 6;
+      while (cut < pending.length && !pending[cut].key) cut++;
+      pending.splice(0, cut);
     }
   }
-  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-  function getStatus() { return fetch(BASE + "/status.json", { cache: "no-store" }).then(function (r) { return r.json(); }); }
-  async function runH264() {
-    var st = await getStatus();
-    if (st.fps) fps = st.fps;
-    var next = st.seg_latest; var misses = 0;
-    while (running && mode === "h264") {
-      if (next < 0) { await sleep(400); st = await getStatus(); next = st.seg_latest; continue; }
+
+  function pumpDecoder() {               // decode just in time; never drop inside a GOP
+    var d = decoder;
+    if (!d || d.state !== "configured") return;
+    var now = mediaNow(), i;
+    if (now !== null) {
+      // more than a whole GOP late: skip ahead to the newest keyframe that is already due
+      var lim = now * 1e6, k = -1;
+      for (i = 0; i < pending.length && pending[i].ts <= lim; i++) if (pending[i].key) k = i;
+      if (k > 0) pending.splice(0, k);
+    }
+    while (pending.length && frames.length + d.decodeQueueSize < MAX_DECODED) {
+      var c = pending[0];
+      if (now !== null && c.ts > (now + 0.5) * 1e6) break;
+      pending.shift();
+      if (waitKey) { if (!c.key) continue; waitKey = false; }
       try {
-        var resp = await fetch(BASE + "/seg?i=" + next, { cache: "no-store" });
-        if (resp.status === 404) { misses++; if (misses > 12) { st = await getStatus(); next = st.seg_latest; misses = 0; } else await sleep(250); continue; }
-        misses = 0; var buf = await resp.arrayBuffer(); feedSegment(new Uint8Array(buf)); next++;
-      } catch (e) { await sleep(500); }
+        d.decode(new EncodedVideoChunk({ type: c.key ? "key" : "delta", timestamp: c.ts, duration: Math.round(1e6 / fps), data: c.data }));
+        fedChunks++;
+      } catch (e) { fallBackToJpeg("decode failed: " + e.message); return; }
     }
   }
-  async function runJpeg() {
-    while (running && mode === "jpeg") {
+
+  function paint(img) {
+    var w = img.displayWidth || img.width, h = img.displayHeight || img.height;
+    if (w && h && (canvas.width !== w || canvas.height !== h)) { canvas.width = w; canvas.height = h; }
+    try { ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height); } catch (e) {}
+  }
+
+  function draw(my) {                    // requestAnimationFrame loop
+    if (my !== gen) return;
+    if (mode === "h264") {
+      if (audioDead && !perfAnchor && frames.length) perfAnchor = { m: frames[0].timestamp / 1e6, t: performance.now() };
+      pumpDecoder();
+      var now = mediaNow();
+      if (now === null) {
+        // no clock yet (audio still buffering): show the first picture as a poster
+        if (!posterDrawn && frames.length) { paint(frames[0]); posterDrawn = true; }
+      } else {
+        var lim = now * 1e6, pick = -1;
+        for (var i = 0; i < frames.length; i++) { if (frames[i].timestamp <= lim) pick = i; else break; }
+        if (pick >= 0) {
+          for (var j = 0; j < pick; j++) frames[j].close();      // skipped: older than the clock
+          var f = frames[pick];
+          frames.splice(0, pick + 1);
+          paint(f);
+          lastLag = now - f.timestamp / 1e6;
+          if (lastLag > 0.25 && !frames.length) lateFrames++;
+          f.close();
+          framesDrawn++; posterDrawn = true;
+        }
+        if (audioClock() === null && perfAnchor) nudgePerfClock(now);
+      }
+    }
+    requestAnimationFrame(function () { draw(my); });
+  }
+  function nudgePerfClock(now) {         // only when running without an audio clock
+    var newest = pending.length ? pending[pending.length - 1].ts / 1e6 : (frames.length ? frames[frames.length - 1].timestamp / 1e6 : null);
+    if (newest === null) return;
+    if (newest - now > 4) perfAnchor = { m: newest - 2, t: performance.now() };           // fell behind the stream
+    else if (now - newest > 1 && frames.length) perfAnchor = { m: frames[0].timestamp / 1e6, t: performance.now() };  // ran ahead of it
+  }
+
+  async function runH264(my, s) {
+    // start a little behind the newest segment: the audio clock runs ~2 s behind the encoder
+    var backlog = Math.max(1, Math.floor(audioDelay - 0.5));
+    var next = Math.max(0, s.seg_latest - backlog);
+    while (my === gen && mode === "h264") {
+      var resp;
+      try { resp = await get("/seg", { i: next, s: cur.sid }, net.signal); }
+      catch (e) { if (my !== gen) return; await sleep(500); continue; }
+      if (my !== gen || mode !== "h264") return;
+      if (resp.status === 401) { needAuth(); return; }
+      if (sessionMoved(resp, my)) return;
+      var latest = parseInt(resp.headers.get("X-Seg-Latest"), 10);
+      if (isNaN(latest)) latest = -1;
+      var state = resp.headers.get("X-Stream-State") || "";
+      if (resp.status === 200) {
+        var start = parseFloat(resp.headers.get("X-Seg-Start"));
+        if (isNaN(start)) start = next;
+        var buf;
+        try { buf = new Uint8Array(await resp.arrayBuffer()); } catch (e) { if (my !== gen) return; await sleep(300); continue; }
+        if (my !== gen || mode !== "h264") return;
+        feedSegment(buf, start, my);
+        next++;
+      } else {
+        if (state === "ended" && next > latest) { streamEnded = true; endedAt = performance.now(); return; }
+        if (state === "error") { rejoin(my); return; }
+        await sleep(state === "idle" ? 500 : 150);
+      }
+      if (latest - next > backlog) { next = latest; liveJumps++; }       // fell behind: jump to the live edge
+    }
+  }
+
+  // ------------------------------------------------------------ JPEG fallback
+  function toBitmap(blob) {
+    if (window.createImageBitmap) return createImageBitmap(blob);
+    return new Promise(function (ok, fail) {
+      var u = URL.createObjectURL(blob), img = new Image();
+      img.onload = function () { URL.revokeObjectURL(u); ok(img); };
+      img.onerror = function () { URL.revokeObjectURL(u); fail(new Error("bad jpeg")); };
+      img.src = u;
+    });
+  }
+  async function runJpeg(my) {
+    var after = -1;
+    while (my === gen && mode === "jpeg") {
       try {
-        var resp = await fetch(BASE + "/frame.jpg", { cache: "no-store" });
-        if (!resp.ok) { await sleep(400); continue; }
-        var blob = await resp.blob(); var bmp = await createImageBitmap(blob);
-        if (pendingBitmap && pendingBitmap.close) pendingBitmap.close(); pendingBitmap = bmp;
-      } catch (e) { await sleep(400); }
+        // the server picks the frame for our clock and holds the reply until a new one is due
+        var q = { s: cur.sid };
+        var t = mediaNow();
+        if (t !== null) q.t = t.toFixed(3);
+        if (after >= 0) q.after = after.toFixed(6);
+        var resp = await get("/frame.jpg", q, net.signal);
+        if (my !== gen) return;
+        if (resp.status === 401) { needAuth(); return; }
+        if (sessionMoved(resp, my)) return;
+        var state = resp.headers.get("X-Stream-State") || "";
+        if (resp.status === 200) {
+          var ft = parseFloat(resp.headers.get("X-Frame-T"));
+          var bmp = await toBitmap(await resp.blob());
+          if (my !== gen) { if (bmp.close) bmp.close(); return; }
+          paint(bmp);
+          if (bmp.close) bmp.close();
+          framesDrawn++;
+          if (!isNaN(ft)) { after = ft; jpegAnchor = { m: ft, t: performance.now() }; }
+        } else if (state === "ended") { streamEnded = true; endedAt = performance.now(); return; }
+        else if (state === "error") { rejoin(my); return; }
+        else if (resp.status !== 204) await sleep(300);
+      } catch (e) { if (my !== gen) return; await sleep(400); }
     }
   }
-  function fallBackToJpeg(why) { if (mode !== "h264") return; mode = "jpeg"; if (decoder) { try { decoder.close(); } catch (e) {} decoder = null; } runJpeg(); }
-  function startStats() {
-    var last = framesDrawn;
-    statTimer = setInterval(function () { var now = framesDrawn; var rate = now - last; last = now; setStatus("Playing · " + (mode === "h264" ? "H.264 (WebCodecs)" : "JPEG frames") + " · " + rate + " fps drawn · from " + BASE); }, 1000);
+  function fallBackToJpeg(why) {
+    if (mode !== "h264") return;
+    console.warn("falling back to JPEG frames:", why);
+    baseMode = mode = "jpeg";
+    closeDecoder(); dropFrames();
+    runJpeg(gen);
   }
-  playBtn.addEventListener("click", function () {
-    if (!running) {
-      running = true; framesDrawn = 0; frameCounter = 0; waitingForKey = false; playBtn.textContent = "Stop"; liveEl.className = "on";
-      mode = ("VideoDecoder" in window) ? "h264" : "jpeg"; setStatus("Connecting to " + BASE + " …"); startAudio(); requestAnimationFrame(drawLoop);
-      if (mode === "h264") { runH264().catch(function () { fallBackToJpeg("h264 loop failed"); }); } else runJpeg(); startStats();
-    } else {
-      running = false; playBtn.textContent = "Play"; liveEl.className = ""; stopAudio();
-      if (decoder) { try { decoder.close(); } catch (e) {} decoder = null; }
-      if (statTimer) { clearInterval(statTimer); statTimer = null; }
-      setStatus("Stopped.");
+
+  // ------------------------------------------------------------ session control
+  function applyStatus(s) {
+    cur.sid = s.session; cur.offset = s.offset || 0; cur.duration = s.duration || null;
+    cur.src = s.source; cur.title = s.title || ""; cur.seekable = !!s.seekable; cur.loop = !!s.loop;
+    if (s.fps) fps = s.fps;
+    $("title").textContent = cur.title;
+  }
+  function stopLoops() {                 // after this no old loop, callback or frame survives
+    gen++; agen++;
+    if (net) { try { net.abort(); } catch (e) {} net = null; }
+    if (audioAbort) { try { audioAbort.abort(); } catch (e) {} audioAbort = null; }
+    if (sessGain) { try { sessGain.disconnect(); } catch (e) {} sessGain = null; }
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+    closeDecoder(); dropFrames();
+    anchors = []; perfAnchor = null; jpegAnchor = null; nextTime = 0;
+  }
+  function startLoops(s) {
+    stopLoops();
+    var my = gen;
+    net = new AbortController();
+    applyStatus(s);
+    mode = baseMode;
+    ui.playing = true; ui.busy = false; ui.seekTarget = null;
+    streamEnded = false; audioDead = false; posterDrawn = false;
+    fedChunks = decodedFrames = 0; firstFeedAt = 0; lateFrames = lateSecs = 0; tickN = 0;
+    audioDeadline = performance.now() + (audioDelay + 4) * 1000;
+    hideMsg();
+    runAudio(my);
+    if (mode === "h264") runH264(my, s).catch(function (e) { if (my === gen) fallBackToJpeg("segment loop failed: " + e.message); });
+    else runJpeg(my);
+    requestAnimationFrame(function () { draw(my); });
+    tickTimer = setInterval(function () { tick(my); }, 250);
+    render(); pokeUi();
+    keepAwake();
+  }
+  var rejoinBusy = false;
+  async function rejoin(my) {            // the server moved to another session: follow it
+    if (rejoinBusy || my !== gen) return;
+    rejoinBusy = true;
+    try {
+      var s = await getJSON("/status.json");
+      if (my !== gen) return;
+      if (s.state === "error") fail(s.error || "The stream stopped with an error.");
+      else if (s.state === "ended") finished();
+      else if (s.session !== cur.sid || s.decoding) startLoops(s);
+      else playAt(cur.src, cur.seekable ? currentPos() : null);
+    } catch (e) {
+      setTimeout(function () { if (my === gen) rejoin(my); }, 1500);
+    } finally { rejoinBusy = false; }
+  }
+  async function playAt(src, t) {        // (re)start the server session, then our loops
+    var seq = ++playSeq;
+    var keepPos = (t === null || t === undefined) ? ui.pausedPos : t;
+    stopLoops();
+    ui.playing = false; ui.busy = true; ui.pausedPos = keepPos;
+    hideMsg(); render();
+    try {
+      var q = { src: src };
+      if (t !== null && t !== undefined) q.t = Math.max(0, t).toFixed(2);
+      var s = await getJSON("/play", q);
+      if (seq !== playSeq) return;
+      ui.pausedPos = s.offset || 0;
+      startLoops(s);
+    } catch (e) {
+      if (seq !== playSeq) return;
+      ui.busy = false;
+      fail(e.message || "Could not start playback.");
     }
+  }
+  function pause() {
+    var p = currentPos();
+    stopLoops();
+    ui.playing = false; ui.busy = false; ui.pausedPos = p;
+    get("/stop", cur.seekable ? { t: p.toFixed(2) } : {}).catch(function () {});
+    render(); pokeUi();
+  }
+  function togglePlay() {
+    ensureAudio();
+    if (ui.busy) return;
+    if (ui.playing) pause(); else playAt(cur.src, cur.seekable ? ui.pausedPos : null);
+  }
+  function seekTo(target) {              // taps accumulate; one /play fires when they settle
+    if (!cur.seekable) return;
+    ensureAudio();
+    target = Math.max(0, Math.min(target, Math.max(0, cur.duration - 3)));
+    ui.seekTarget = target;
+    if (seekTimer) clearTimeout(seekTimer);
+    seekTimer = setTimeout(function () { seekTimer = null; var t = ui.seekTarget; if (t !== null) playAt(cur.src, t); }, 450);
+    render(); pokeUi();
+  }
+  function seekBy(d) { seekTo((ui.seekTarget !== null ? ui.seekTarget : currentPos()) + d); }
+  function finished() {
+    stopLoops();
+    ui.playing = false; ui.busy = false; ui.pausedPos = 0;
+    render();
+    showMsg("Finished", [["Play again", function () { ensureAudio(); playAt(cur.src, 0); }], ["Library", toLibrary]]);
+  }
+  function fail(text) {
+    var p = currentPos();
+    stopLoops();
+    ui.playing = false; ui.busy = false; ui.pausedPos = p; ui.seekTarget = null;
+    render();
+    showMsg(text, [["Try again", function () { ensureAudio(); playAt(cur.src, cur.seekable ? ui.pausedPos : null); }], ["Library", toLibrary]]);
+  }
+
+  function tick(my) {                    // 4 Hz housekeeping
+    if (my !== gen) return;
+    tickN++;
+    render();
+    if (tickN % 4) return;
+    drawRate = framesDrawn - lastDrawn; lastDrawn = framesDrawn;
+    var lead = audioCtx && anchors.length ? Math.max(0, nextTime - audioCtx.currentTime) : 0;
+    $("stats").textContent = (mode === "h264" ? "H.264" : "JPEG") + " · " + drawRate + " fps" +
+      (mode === "h264" ? " · q " + frames.length + "+" + pending.length + " · lag " + Math.round(lastLag * 1000) + " ms" : "") +
+      " · audio " + (audioClock() !== null ? Math.round(lead * 1000) + " ms" + (audioMode === "poll" ? " (poll)" : "") : (audioDead ? "off" : "…")) +
+      (liveJumps ? " · jumps " + liveJumps : "");
+    // audio never arrived: run on the performance.now clock instead
+    if (!audioDead && !anchors.length && performance.now() > audioDeadline) audioDead = true;
+    if (!audioDead && audioCtx && audioCtx.state !== "running" && tickN >= 8) audioDead = true;
+    // WebCodecs accepted the stream but produces nothing: use JPEG frames
+    if (mode === "h264" && fedChunks > fps && !decodedFrames && performance.now() - firstFeedAt > 5000) fallBackToJpeg("decoder produced no frames");
+    // video keeps arriving after its audio: ask the server to hold audio back a little more
+    if (mode === "h264" && audioClock() !== null) {
+      lateSecs = lateFrames > fps / 3 ? lateSecs + 1 : Math.max(0, lateSecs - 1);
+      lateFrames = 0;
+      if (lateSecs >= 3 && audioDelay < 5) { audioDelay += 0.75; lateSecs = 0; restartAudio(my); }
+    }
+    if (streamEnded && (mode !== "h264" || (!pending.length && !frames.length) || performance.now() - endedAt > 6000)) { finished(); return; }
+    if (tickN % 12 === 0) {
+      getJSON("/status.json").then(function (s) {
+        if (my !== gen) return;
+        if (s.session !== cur.sid) { rejoin(my); return; }
+        if (s.state === "error") { fail(s.error || "The stream stopped with an error."); return; }
+        if (s.duration && !cur.duration) { cur.duration = s.duration; cur.seekable = !!s.seekable; }
+      }).catch(function () {});
+    }
+  }
+  var wakeLock = null;
+  function keepAwake() {
+    try { if (navigator.wakeLock && !wakeLock) navigator.wakeLock.request("screen").then(function (w) { wakeLock = w; w.addEventListener("release", function () { wakeLock = null; }); }).catch(function () {}); } catch (e) {}
+  }
+
+  // ------------------------------------------------------------ player UI
+  var ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.500 3.64A1 1 0 0 0 7 4.5z"/></svg>';
+  var ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.2"/><rect x="14" y="4" width="5" height="16" rx="1.2"/></svg>';
+  var lastIcon = "";
+  function render() {
+    if (ui.view !== "player") return;
+    var icon = ui.playing || ui.busy ? ICON_PAUSE : ICON_PLAY;
+    if (icon !== lastIcon) { $("playBtn").innerHTML = icon; lastIcon = icon; }
+    var waiting = ui.busy || (ui.playing && !posterDrawn && !framesDrawn);
+    $("spinner").classList.toggle("hidden", !waiting);
+    var seekable = cur.seekable && !!cur.duration;
+    $("rewBtn").disabled = $("fwdBtn").disabled = $("restartBtn").disabled = !seekable;
+    $("scrub").classList.toggle("off", !seekable);
+    var pos = ui.seekTarget !== null ? ui.seekTarget : currentPos();
+    $("posText").textContent = fmt(pos);
+    $("durText").textContent = cur.duration ? fmt(cur.duration) : (cur.src === "test" ? "" : "LIVE");
+    var frac = cur.duration ? Math.max(0, Math.min(1, pos / cur.duration)) : 0;
+    $("scrubFill").style.width = (frac * 100) + "%";
+    $("scrubKnob").style.left = (frac * 100) + "%";
+  }
+  function pokeUi() {                    // show the controls; hide them again while playing
+    $("player").classList.remove("hideui");
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = setTimeout(function () {
+      if (ui.view === "player" && ui.playing && !ui.dragging && ui.seekTarget === null && $("msg").classList.contains("hidden")) $("player").classList.add("hideui");
+    }, 4500);
+  }
+  function showMsg(text, btns) {
+    $("msgText").textContent = text;
+    var box = $("msgBtns"); box.innerHTML = "";
+    btns.forEach(function (b) {
+      var el = document.createElement("button"); el.className = "pill"; el.textContent = b[0];
+      el.addEventListener("click", b[1]); box.appendChild(el);
+    });
+    $("msg").classList.remove("hidden");
+    if (ui.view !== "player") { ui.view = "player"; $("library").classList.add("hidden"); $("player").classList.remove("hidden"); }
+  }
+  function hideMsg() { $("msg").classList.add("hidden"); }
+  function toPlayer(title) {
+    ui.view = "player";
+    $("library").classList.add("hidden"); $("player").classList.remove("hidden");
+    $("title").textContent = title || "";
+    lastIcon = "";
+    ctx2d.fillStyle = "#000"; ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+    render(); pokeUi();
+  }
+  function toLibrary() {
+    var wasPlaying = ui.playing, p = currentPos();
+    stopLoops(); playSeq++;
+    if (seekTimer) { clearTimeout(seekTimer); seekTimer = null; }
+    if (wasPlaying) get("/stop", cur.seekable ? { t: p.toFixed(2) } : {}).catch(function () {});
+    ui.playing = false; ui.busy = false; ui.seekTarget = null; ui.view = "library";
+    hideMsg();
+    $("player").classList.add("hidden"); $("library").classList.remove("hidden");
+    if (wakeLock) { try { wakeLock.release(); } catch (e) {} }
+    setTimeout(loadLibrary, wasPlaying ? 400 : 0);
+  }
+
+  $("playBtn").addEventListener("click", function (e) { e.stopPropagation(); togglePlay(); pokeUi(); });
+  $("rewBtn").addEventListener("click", function (e) { e.stopPropagation(); seekBy(-30); });
+  $("fwdBtn").addEventListener("click", function (e) { e.stopPropagation(); seekBy(30); });
+  $("restartBtn").addEventListener("click", function (e) { e.stopPropagation(); seekTo(0); });
+  $("backBtn").addEventListener("click", function (e) { e.stopPropagation(); toLibrary(); });
+  $("player").addEventListener("click", function (e) {       // tap the picture: show / hide controls
+    if (e.target.closest && e.target.closest("button, #scrub, #msg")) return;
+    if ($("player").classList.contains("hideui")) pokeUi();
+    else if (ui.playing) $("player").classList.add("hideui");
   });
-  document.getElementById("fsBtn").addEventListener("click", function () {
-    var el = document.getElementById("wrap");
-    if (document.fullscreenElement) document.exitFullscreen(); else if (el.requestFullscreen) el.requestFullscreen();
+  (function () {                         // scrub bar: drag or tap, seek on release
+    var bar = $("scrub");
+    function at(e) { var r = bar.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (cur.duration || 0); }
+    bar.addEventListener("pointerdown", function (e) {
+      if (!cur.seekable) return;
+      ui.dragging = true; ui.seekTarget = at(e);
+      if (seekTimer) { clearTimeout(seekTimer); seekTimer = null; }
+      try { bar.setPointerCapture(e.pointerId); } catch (x) {}
+      render(); pokeUi(); e.preventDefault();
+    });
+    bar.addEventListener("pointermove", function (e) { if (ui.dragging) { ui.seekTarget = at(e); render(); } });
+    function done(e) { if (!ui.dragging) return; ui.dragging = false; seekTo(at(e)); }
+    bar.addEventListener("pointerup", done);
+    bar.addEventListener("pointercancel", function () { ui.dragging = false; ui.seekTarget = null; render(); });
+  })();
+  var fsBtns = document.querySelectorAll("[data-fs]");
+  for (var b = 0; b < fsBtns.length; b++) fsBtns[b].addEventListener("click", function (e) {
+    e.stopPropagation();
+    var el = document.documentElement;
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+    } catch (x) {}
   });
+  document.addEventListener("keydown", function (e) {
+    if (ui.view !== "player" || e.target.tagName === "INPUT") return;
+    if (e.key === " ") { togglePlay(); e.preventDefault(); }
+    else if (e.key === "ArrowLeft") seekBy(-30);
+    else if (e.key === "ArrowRight") seekBy(30);
+    else if (e.key === "Escape" && !document.fullscreenElement) toLibrary();
+    pokeUi();
+  });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && ui.playing) { ensureAudio(); keepAwake(); } });
+
+  // ------------------------------------------------------------ library UI
+  function tile(o) {
+    var b = document.createElement("button"); b.className = "tile";
+    var th = document.createElement("div"); th.className = "thumb";
+    th.textContent = (o.name || "?").charAt(0).toUpperCase();
+    if (o.thumb) {
+      var img = new Image(); img.alt = ""; img.loading = "lazy";
+      img.onerror = function () { img.remove(); };
+      img.src = rawUrl("/thumb", { src: o.thumb });
+      th.appendChild(img);
+    }
+    if (o.badge) { var bd = document.createElement("span"); bd.className = "badge"; bd.textContent = o.badge; th.appendChild(bd); }
+    if (o.duration && o.position > 1) {
+      var pr = document.createElement("div"); pr.className = "prog";
+      var bar = document.createElement("i"); bar.style.width = Math.min(100, o.position / o.duration * 100) + "%";
+      pr.appendChild(bar); th.appendChild(pr);
+    }
+    var nm = document.createElement("div"); nm.className = "name"; nm.textContent = o.name;
+    var mt = document.createElement("div"); mt.className = "meta"; mt.textContent = o.meta || "";
+    b.appendChild(th); b.appendChild(nm); b.appendChild(mt);
+    b.addEventListener("click", o.onTap);
+    return b;
+  }
+  function open(src, title, t) { ensureAudio(); ui.pausedPos = 0; toPlayer(title); playAt(src, t); }
+  function itemTile(it) {
+    var bits = [];
+    if (it.position > 5) bits.push("Resume " + fmt(it.position) + (it.duration ? " / " + fmt(it.duration) : ""));
+    else if (it.duration) bits.push(fmt(it.duration));
+    if (it.folder) bits.push(it.folder);
+    bits.push(fmtSize(it.size));
+    return tile({ name: it.name, meta: bits.join(" · "), thumb: it.src, position: it.position, duration: it.duration,
+                  onTap: function () { open(it.src, it.name, null); } });     // no t: the server resumes the saved position
+  }
+  function renderLibrary(lib) {
+    var now = lib.now || {}, items = lib.items || [];
+    var nowGrid = $("nowGrid"), contGrid = $("contGrid"), allGrid = $("allGrid");
+    nowGrid.innerHTML = contGrid.innerHTML = allGrid.innerHTML = "";
+    var showNow = now.decoding || (!items.length && now.source);
+    if (showNow) {
+      $("nowHead").textContent = now.decoding ? "Now playing" : "Ready to play";
+      nowGrid.appendChild(tile({
+        name: now.title || now.source, badge: now.decoding ? "Live" : "",
+        meta: now.decoding ? "Tap to join · " + fmt(now.position) + (now.duration ? " / " + fmt(now.duration) : "") : (now.position > 5 ? "Resume " + fmt(now.position) : "Tap to play"),
+        thumb: lib.media && now.source !== "test" && !/^https?:/.test(now.source) ? now.source : null,
+        position: now.position, duration: now.duration,
+        onTap: function () {
+          ensureAudio(); toPlayer(now.title);
+          // join a running session without restarting it; otherwise resume
+          getJSON("/status.json").then(function (s) { if (s.decoding) startLoops(s); else playAt(s.source, null); })
+            .catch(function (e) { fail(e.message); });
+        }
+      }));
+    }
+    $("nowWrap").classList.toggle("hidden", !showNow);
+    var cont = items.filter(function (i) { return i.position > 5; }).sort(function (a, b) { return b.updated - a.updated; }).slice(0, 6);
+    cont.forEach(function (i) { contGrid.appendChild(itemTile(i)); });
+    $("contWrap").classList.toggle("hidden", !cont.length);
+    items.forEach(function (i) { allGrid.appendChild(itemTile(i)); });
+    $("allWrap").classList.toggle("hidden", !items.length);
+    var empty = $("empty");
+    if (!items.length) {
+      empty.innerHTML = lib.media ? "The media folder has no video files yet." : "No media folder is configured. Start the server with <code>--media /path/to/videos</code> to see your titles here.";
+      empty.classList.remove("hidden");
+    } else empty.classList.add("hidden");
+    $("libStatus").textContent = items.length ? items.length + (items.length === 1 ? " title" : " titles") : "";
+  }
+  var libTimer = null;
+  async function loadLibrary() {
+    if (libTimer) { clearTimeout(libTimer); libTimer = null; }
+    try {
+      var lib = await getJSON("/api/library");
+      renderLibrary(lib);
+      // durations are probed in the background on the server: pick them up once
+      if ((lib.items || []).some(function (i) { return !i.duration; }) && !loadLibrary.again) {
+        loadLibrary.again = true;
+        libTimer = setTimeout(function () { if (ui.view === "library") loadLibrary(); }, 4000);
+      }
+    } catch (e) {
+      $("libStatus").textContent = "Cannot reach the stream server at " + BASE + " (" + e.message + ")";
+    }
+  }
+  $("libRefresh").addEventListener("click", function () { loadLibrary.again = false; loadLibrary(); });
+  $("testBtn").addEventListener("click", function () { open("test", "Test pattern", null); });
+  $("urlForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var u = $("urlInput").value.trim();
+    if (!/^https?:\/\//i.test(u)) { $("urlInput").focus(); return; }
+    open(u, u, null);
+  });
+
+  // ------------------------------------------------------------ boot
+  (async function () {
+    baseMode = "jpeg";
+    if (FORCE !== "jpeg" && "VideoDecoder" in window && "EncodedVideoChunk" in window) {
+      try {
+        var sup = await VideoDecoder.isConfigSupported({ codec: "avc1.4d401f", optimizeForLatency: true });
+        if (sup && sup.supported) baseMode = "h264";
+      } catch (e) {}
+    }
+    loadLibrary();
+  })();
 })();
 </script>
 </body>
