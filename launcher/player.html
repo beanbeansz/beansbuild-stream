@@ -34,7 +34,7 @@
   .tile .meta { font-size: 15px; color: #a1a1aa; padding: 0 14px 14px; }
   #empty { color: #a1a1aa; font-size: 18px; line-height: 1.5; max-width: 760px; }
   #empty code { background: #1c1c1e; padding: 2px 7px; border-radius: 6px; color: #e4e4e7; }
-  #urlForm { display: flex; gap: 12px; margin-top: 40px; max-width: 900px; }
+  #urlForm { display: flex; gap: 12px; max-width: 900px; }
   #urlForm input { flex: 1; min-width: 0; height: 60px; font: inherit; font-size: 18px; padding: 0 18px; border-radius: 14px; border: 1px solid #3f3f46; background: #121214; color: #fff; }
   #libFoot { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
 
@@ -62,7 +62,11 @@
   #scrub .rail { position: absolute; left: 0; right: 0; top: 27px; height: 10px; border-radius: 5px; background: rgba(255,255,255,.25); overflow: hidden; }
   #scrubFill { height: 100%; width: 0; background: #e11d48; }
   #scrubKnob { position: absolute; top: 16px; left: 0; width: 32px; height: 32px; margin-left: -16px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.6); }
-  #scrub.off { opacity: .35; pointer-events: none; }
+  #scrub.off { visibility: hidden; pointer-events: none; }
+  #durText.live { color: #fff; }
+  #durText.live::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: #e11d48; margin-right: 8px; }
+  #busyText { position: absolute; left: 0; right: 0; top: calc(50% + 58px); text-align: center; font-size: 20px; color: #d4d4d8; pointer-events: none; text-shadow: 0 1px 4px #000; }
+  #linkHint { color: #a1a1aa; font-size: 15px; margin-top: 10px; max-width: 900px; }
   #spinner { position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%; border: 7px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin .9s linear infinite; pointer-events: none; }
   @keyframes spin { to { transform: rotate(360deg); } }
   #msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: rgba(0,0,0,.78); padding: 30px; text-align: center; }
@@ -83,16 +87,20 @@
   <div id="contWrap" class="hidden"><h2>Continue watching</h2><div class="grid" id="contGrid"></div></div>
   <div id="allWrap" class="hidden"><h2>Library</h2><div class="grid" id="allGrid"></div></div>
   <div id="empty" class="hidden"></div>
+  <h2>Paste a link</h2>
   <form id="urlForm" autocomplete="off">
-    <input id="urlInput" type="text" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="Or paste a video / stream URL (https://…)">
-    <button class="pill accent" type="submit">Play URL</button>
+    <input id="urlInput" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="YouTube, Twitch, Vimeo… or a direct video URL" aria-label="Paste a link">
+    <button class="pill accent" type="submit">Play</button>
   </form>
+  <div id="linkHint"></div>
+  <div id="linksWrap" class="hidden"><h2>Recent links</h2><div class="grid" id="linksGrid"></div></div>
   <div id="libFoot"><button class="pill" id="testBtn">Test pattern</button></div>
 </div>
 
 <div id="player" class="hidden">
   <canvas id="screen" width="1280" height="720"></canvas>
   <div id="spinner" class="hidden"></div>
+  <div id="busyText" class="hidden"></div>
   <div id="ui">
     <div id="top">
       <button class="ctl" id="backBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Library</button>
@@ -158,7 +166,11 @@
     if (r.status === 401) { needAuth(); throw new Error("Access token needed"); }
     var d = null;
     try { d = await r.json(); } catch (e) {}
-    if (!r.ok || !d) throw new Error((d && d.error) || ("Server said " + r.status));
+    if (!r.ok || !d) {
+      var err = new Error((d && d.error) || ("Server said " + r.status));
+      err.data = d || {};
+      throw err;
+    }
     return d;
   }
   function needAuth() {
@@ -179,7 +191,7 @@
   var net = null;              // AbortController for the current loops
   var baseMode = "jpeg", mode = "none";
   var fps = 24;
-  var cur = { src: null, title: "", sid: -1, offset: 0, duration: null, seekable: false, loop: false };
+  var cur = { src: null, title: "", sid: -1, offset: 0, duration: null, seekable: false, loop: false, live: false };
   var ui = { view: "library", playing: false, busy: false, pausedPos: 0, seekTarget: null, dragging: false };
   var streamEnded = false, endedAt = 0;
   var tickTimer = null, tickN = 0, hideTimer = null, seekTimer = null, playSeq = 0;
@@ -569,7 +581,7 @@
   // ------------------------------------------------------------ session control
   function applyStatus(s) {
     cur.sid = s.session; cur.offset = s.offset || 0; cur.duration = s.duration || null;
-    cur.src = s.source; cur.title = s.title || ""; cur.seekable = !!s.seekable; cur.loop = !!s.loop;
+    cur.src = s.source; cur.title = s.title || ""; cur.seekable = !!s.seekable; cur.loop = !!s.loop; cur.live = !!s.live;
     if (s.fps) fps = s.fps;
     $("title").textContent = cur.title;
   }
@@ -620,6 +632,7 @@
     var seq = ++playSeq;
     var keepPos = (t === null || t === undefined) ? ui.pausedPos : t;
     stopLoops();
+    cur.src = src;                       // pause / seek / retry always send the original link
     ui.playing = false; ui.busy = true; ui.pausedPos = keepPos;
     hideMsg(); render();
     try {
@@ -632,7 +645,14 @@
     } catch (e) {
       if (seq !== playSeq) return;
       ui.busy = false;
-      fail(e.message || "Could not start playback.");
+      var d = e.data || {};
+      if (d.open_url) {                  // protected service: say so as-is, offer its own player
+        render();
+        showMsg(e.message, [["Open " + (d.service || "its player"), function () { location.href = d.open_url; }], ["Library", toLibrary]]);
+      } else if (d.code) {               // the link itself is the problem: retrying will not help
+        render();
+        showMsg(e.message, [["Library", toLibrary]]);
+      } else fail(e.message || "Could not start playback.");
     }
   }
   function pause() {
@@ -700,6 +720,7 @@
         if (s.session !== cur.sid) { rejoin(my); return; }
         if (s.state === "error") { fail(s.error || "The stream stopped with an error."); return; }
         if (s.duration && !cur.duration) { cur.duration = s.duration; cur.seekable = !!s.seekable; }
+        if (s.title && s.title !== cur.title) { cur.title = s.title; $("title").textContent = s.title; }
       }).catch(function () {});
     }
   }
@@ -718,12 +739,17 @@
     if (icon !== lastIcon) { $("playBtn").innerHTML = icon; lastIcon = icon; }
     var waiting = ui.busy || (ui.playing && !posterDrawn && !framesDrawn);
     $("spinner").classList.toggle("hidden", !waiting);
+    var isLink = /^https?:/i.test(cur.src || "");
+    $("busyText").textContent = isLink ? "Opening link…" : "";
+    $("busyText").classList.toggle("hidden", !(ui.busy && isLink));
     var seekable = cur.seekable && !!cur.duration;
     $("rewBtn").disabled = $("fwdBtn").disabled = $("restartBtn").disabled = !seekable;
     $("scrub").classList.toggle("off", !seekable);
     var pos = ui.seekTarget !== null ? ui.seekTarget : currentPos();
     $("posText").textContent = fmt(pos);
-    $("durText").textContent = cur.duration ? fmt(cur.duration) : (cur.src === "test" ? "" : "LIVE");
+    var live = !cur.duration && cur.src !== "test" && (ui.playing || ui.busy);
+    $("durText").textContent = cur.duration ? fmt(cur.duration) : (live ? "LIVE" : "");
+    $("durText").classList.toggle("live", live);
     var frac = cur.duration ? Math.max(0, Math.min(1, pos / cur.duration)) : 0;
     $("scrubFill").style.width = (frac * 100) + "%";
     $("scrubKnob").style.left = (frac * 100) + "%";
@@ -869,6 +895,16 @@
     $("contWrap").classList.toggle("hidden", !cont.length);
     items.forEach(function (i) { allGrid.appendChild(itemTile(i)); });
     $("allWrap").classList.toggle("hidden", !items.length);
+    var linksGrid = $("linksGrid"), links = lib.links || [];
+    linksGrid.innerHTML = "";
+    links.forEach(function (l) {
+      var meta = l.live ? "Live" : (l.position > 5 ? "Resume " + fmt(l.position) + (l.duration ? " / " + fmt(l.duration) : "") : (l.duration ? fmt(l.duration) : ""));
+      linksGrid.appendChild(tile({ name: l.name, badge: l.live ? "Live" : "", meta: (meta ? meta + " · " : "") + l.host,
+                                   position: l.position, duration: l.duration,
+                                   onTap: function () { open(l.src, l.name, null); } }));
+    });
+    $("linksWrap").classList.toggle("hidden", !links.length);
+    $("linkHint").textContent = lib.link_support === false ? "Page links are off: yt-dlp is not installed on the server. Direct video URLs still work." : "";
     var empty = $("empty");
     if (!items.length) {
       empty.innerHTML = lib.media ? "The media folder has no video files yet." : "No media folder is configured. Start the server with <code>--media /path/to/videos</code> to see your titles here.";
@@ -896,8 +932,11 @@
   $("urlForm").addEventListener("submit", function (e) {
     e.preventDefault();
     var u = $("urlInput").value.trim();
+    if (u && !/^https?:\/\//i.test(u) && /^[\w-]+(\.[\w-]+)+(\/|$)/.test(u)) u = "https://" + u;   // youtu.be/xyz
     if (!/^https?:\/\//i.test(u)) { $("urlInput").focus(); return; }
-    open(u, u, null);
+    $("urlInput").value = "";
+    $("urlInput").blur();
+    open(u, "", null);
   });
 
   // ------------------------------------------------------------ boot
