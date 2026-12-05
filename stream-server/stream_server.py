@@ -394,6 +394,90 @@ def source_plan(key, force=False):
             return direct
         raise
 
+# ---------------------------------------------------------------- YouTube search
+
+YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+SEARCH_MAX = 20                 # results returned
+SEARCH_TTL = 300                # identical queries are answered from memory this long
+_searches = {}                  # normalised query -> (time, results)
+_search_lock = threading.Lock()
+
+
+def yt_search(query):
+    """Public YouTube search through yt-dlp's flat playlist mode. Videos only:
+    no sign-in, no cookies, nothing from anybody's Google account."""
+    q = " ".join((query or "").split())[:200]
+    if not q:
+        raise SourceError(400, "Type something to search for.", code="bad_query")
+    if not CFG.ytdlp:
+        raise SourceError(503, "Link support is unavailable: yt-dlp is not installed on the server. "
+                               "Library titles and direct video URLs still work.", code="no_ytdlp")
+    key = q.lower()
+    with _search_lock:              # one search at a time; a repeat waits and hits the cache
+        hit = _searches.get(key)
+        if hit and time.time() - hit[0] < SEARCH_TTL:
+            return q, hit[1], True
+        cmd = [CFG.ytdlp, "--ignore-config", "--no-warnings", "--no-progress", "--flat-playlist",
+               "-J", "--", f"ytsearch{SEARCH_MAX + 10}:{q}"]    # extra: some entries get filtered out
+        try:
+            r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=45)
+        except subprocess.TimeoutExpired:
+            raise SourceError(504, "The search took too long. Try again.", code="search_failed")
+        except OSError as e:
+            raise SourceError(503, f"Link support is unavailable: yt-dlp could not be run ({e}).", code="no_ytdlp")
+        if r.returncode != 0:
+            lines = [l for l in r.stderr.decode("utf-8", "replace").splitlines() if l.strip()]
+            msg = re.sub(r"^ERROR:\s*", "", lines[-1]) if lines else "yt-dlp failed"
+            raise SourceError(502, "The search failed: " + msg[:300], code="search_failed")
+        try:
+            info = json.loads(r.stdout)
+        except ValueError:
+            raise SourceError(502, "The search failed: yt-dlp returned no results data.", code="search_failed")
+        results, seen = [], set()
+        for e in (info.get("entries") or []) if isinstance(info, dict) else []:
+            if not isinstance(e, dict):
+                continue
+            vid, url = str(e.get("id") or ""), str(e.get("url") or e.get("webpage_url") or "")
+            # videos only: channels and playlists have other id shapes / URLs
+            if not YT_ID.match(vid) or e.get("ie_key", "Youtube") != "Youtube" or vid in seen:
+                continue
+            if any(x in url for x in ("/playlist", "/channel/", "/@", "/c/", "/user/")):
+                continue
+            status = e.get("live_status")
+            if status == "is_upcoming":         # a scheduled premiere: nothing to play yet
+                continue
+            live = bool(e.get("is_live")) or status == "is_live" or e.get("concurrent_view_count") is not None
+            dur = e.get("duration")
+            seen.add(vid)
+            results.append({
+                "id": vid, "url": "https://www.youtube.com/watch?v=" + vid,
+                "title": (e.get("title") or "").strip() or vid,
+                "channel": e.get("channel") or e.get("uploader") or "",
+                "duration": float(dur) if isinstance(dur, (int, float)) and dur > 0 and not live else None,
+                "live": live,
+                "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+            })
+            if len(results) >= SEARCH_MAX:
+                break
+        if len(_searches) >= 40:
+            for k in sorted(_searches, key=lambda k: _searches[k][0])[:10]:
+                del _searches[k]
+        if results:                 # an empty answer may be a hiccup: ask again next time
+            _searches[key] = (time.time(), results)
+        log(f"youtube search {q!r}: {len(results)} videos")
+        return q, results, False
+
+
+def search_response(query):
+    q, results, cached = yt_search(query)
+    out = []
+    for r in results:               # resume points are added fresh, not cached
+        saved = POS.get(r["url"])
+        out.append(dict(r, position=saved.get("position", 0.0) if not r["live"] else 0.0))
+    return {"query": q, "results": out, "cached": cached}
+
+
 # ---------------------------------------------------------------- positions
 
 class Positions:
@@ -1355,6 +1439,11 @@ class Handler(BaseHTTPRequestHandler):
             self._stop(q)
         elif path == "/api/library":
             self._json(200, list_library())
+        elif path == "/api/ytsearch":
+            try:
+                self._json(200, search_response(q.get("q", [""])[0]))
+            except SourceError as e:
+                self._json(e.code, e.as_json())
         elif path == "/thumb":
             self._thumb(q)
         elif path in ("/player", "/launcher/player.html"):
@@ -1373,7 +1462,7 @@ class Handler(BaseHTTPRequestHandler):
                 f"position: {s['position']}\nduration: {s['duration']}\n"
                 f"decoding: {'on' if s['decoding'] else 'idle (starts when a viewer connects)'}\n"
                 f"viewers: {s['viewers']}\nencoder: {s['encoder']}\n"
-                "endpoints: /player /status.json /play /stop /api/library /thumb /seg /frame.jpg /frames /audio /login\n"))
+                "endpoints: /player /status.json /play /stop /api/library /api/ytsearch /thumb /seg /frame.jpg /frames /audio /login\n"))
         else:
             self._send(404, "not found")
 

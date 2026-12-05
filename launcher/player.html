@@ -36,6 +36,20 @@
   #empty code { background: #1c1c1e; padding: 2px 7px; border-radius: 6px; color: #e4e4e7; }
   #urlForm { display: flex; gap: 12px; max-width: 900px; }
   #urlForm input { flex: 1; min-width: 0; height: 60px; font: inherit; font-size: 18px; padding: 0 18px; border-radius: 14px; border: 1px solid #3f3f46; background: #121214; color: #fff; }
+  /* ---- youtube ---- */
+  #youtube { min-height: 100%; padding: 28px clamp(18px, 4vw, 56px) 60px; }
+  #ytHead { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+  #ytHead h1 { font-size: 30px; font-weight: 650; margin: 0 auto 0 0; }
+  #ytForm { display: flex; gap: 12px; }
+  #ytForm input { flex: 1; min-width: 0; height: 76px; font: inherit; font-size: 26px; padding: 0 24px; border-radius: 18px; border: 2px solid #3f3f46; background: #121214; color: #fff; -webkit-appearance: none; appearance: none; }
+  #ytForm input:focus { outline: none; border-color: #f5f5f4; }
+  #ytForm .pill { height: 76px; font-size: 22px; padding: 0 34px; border-radius: 18px; }
+  #ytBusy { display: flex; align-items: center; gap: 18px; margin-top: 40px; font-size: 22px; color: #d4d4d8; }
+  #ytBusy i { width: 44px; height: 44px; border-radius: 50%; border: 5px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin .9s linear infinite; }
+  #ytNote { margin-top: 40px; font-size: 22px; color: #d4d4d8; line-height: 1.45; max-width: 900px; overflow-wrap: anywhere; }
+  #ytGrid { margin-top: 26px; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  #ytGrid .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0; margin-bottom: 4px; }
+  .thumb .corner { position: absolute; right: 10px; bottom: 12px; background: rgba(0,0,0,.82); color: #fff; font-size: 15px; font-weight: 600; padding: 3px 8px; border-radius: 7px; font-variant-numeric: tabular-nums; }
   #libFoot { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
 
   /* ---- player ---- */
@@ -80,6 +94,7 @@
   <div id="libHead">
     <h1>Mac Stream</h1>
     <span id="libStatus">Loading…</span>
+    <button class="pill accent" id="ytOpen">YouTube</button>
     <button class="pill" id="libRefresh">Refresh</button>
     <button class="pill" data-fs>Fullscreen</button>
   </div>
@@ -97,13 +112,28 @@
   <div id="libFoot"><button class="pill" id="testBtn">Test pattern</button></div>
 </div>
 
+<div id="youtube" class="hidden">
+  <div id="ytHead">
+    <button class="pill" id="ytBack"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Library</button>
+    <h1>YouTube</h1>
+    <button class="pill" data-fs>Fullscreen</button>
+  </div>
+  <form id="ytForm" autocomplete="off">
+    <input id="ytInput" type="text" enterkeyhint="search" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search YouTube" aria-label="Search YouTube">
+    <button class="pill accent" type="submit">Search</button>
+  </form>
+  <div id="ytBusy" class="hidden"><i></i><span>Searching YouTube…</span></div>
+  <div id="ytNote" class="hidden"></div>
+  <div class="grid" id="ytGrid"></div>
+</div>
+
 <div id="player" class="hidden">
   <canvas id="screen" width="1280" height="720"></canvas>
   <div id="spinner" class="hidden"></div>
   <div id="busyText" class="hidden"></div>
   <div id="ui">
     <div id="top">
-      <button class="ctl" id="backBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Library</button>
+      <button class="ctl" id="backBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span id="backLabel">Library</span></button>
       <div id="title"></div>
       <div id="stats"></div>
       <button class="ctl" id="restartBtn">Start over</button>
@@ -192,7 +222,7 @@
   var baseMode = "jpeg", mode = "none";
   var fps = 24;
   var cur = { src: null, title: "", sid: -1, offset: 0, duration: null, seekable: false, loop: false, live: false };
-  var ui = { view: "library", playing: false, busy: false, pausedPos: 0, seekTarget: null, dragging: false };
+  var ui = { view: "library", origin: "library", playing: false, busy: false, pausedPos: 0, seekTarget: null, dragging: false };
   var streamEnded = false, endedAt = 0;
   var tickTimer = null, tickN = 0, hideTimer = null, seekTimer = null, playSeq = 0;
   var framesDrawn = 0, lastDrawn = 0, drawRate = 0, lastLag = 0, lateFrames = 0, lateSecs = 0, liveJumps = 0;
@@ -648,10 +678,10 @@
       var d = e.data || {};
       if (d.open_url) {                  // protected service: say so as-is, offer its own player
         render();
-        showMsg(e.message, [["Open " + (d.service || "its player"), function () { location.href = d.open_url; }], ["Library", toLibrary]]);
+        showMsg(e.message, [["Open " + (d.service || "its player"), function () { location.href = d.open_url; }], [backName(), toLibrary]]);
       } else if (d.code) {               // the link itself is the problem: retrying will not help
         render();
-        showMsg(e.message, [["Library", toLibrary]]);
+        showMsg(e.message, [[backName(), toLibrary]]);
       } else fail(e.message || "Could not start playback.");
     }
   }
@@ -681,14 +711,14 @@
     stopLoops();
     ui.playing = false; ui.busy = false; ui.pausedPos = 0;
     render();
-    showMsg("Finished", [["Play again", function () { ensureAudio(); playAt(cur.src, 0); }], ["Library", toLibrary]]);
+    showMsg("Finished", [["Play again", function () { ensureAudio(); playAt(cur.src, 0); }], [backName(), toLibrary]]);
   }
   function fail(text) {
     var p = currentPos();
     stopLoops();
     ui.playing = false; ui.busy = false; ui.pausedPos = p; ui.seekTarget = null;
     render();
-    showMsg(text, [["Try again", function () { ensureAudio(); playAt(cur.src, cur.seekable ? ui.pausedPos : null); }], ["Library", toLibrary]]);
+    showMsg(text, [["Try again", function () { ensureAudio(); playAt(cur.src, cur.seekable ? ui.pausedPos : null); }], [backName(), toLibrary]]);
   }
 
   function tick(my) {                    // 4 Hz housekeeping
@@ -769,12 +799,24 @@
       el.addEventListener("click", b[1]); box.appendChild(el);
     });
     $("msg").classList.remove("hidden");
-    if (ui.view !== "player") { ui.view = "player"; $("library").classList.add("hidden"); $("player").classList.remove("hidden"); }
+    if (ui.view !== "player") show("player");
   }
   function hideMsg() { $("msg").classList.add("hidden"); }
+  // Three views: library, youtube (search results) and player. The two
+  // list views scroll with the page, so each one's scroll offset is kept
+  // while it is hidden and put back when it returns.
+  var scrollMem = { library: 0, youtube: 0 };
+  function show(view) {
+    if (ui.view in scrollMem) scrollMem[ui.view] = window.pageYOffset || 0;
+    if (view === "player" && ui.view !== "player") ui.origin = ui.view;
+    ["library", "youtube", "player"].forEach(function (v) { $(v).classList.toggle("hidden", v !== view); });
+    ui.view = view;
+    if (view in scrollMem) window.scrollTo(0, scrollMem[view]);
+  }
+  function backName() { return ui.origin === "youtube" ? "Results" : "Library"; }
   function toPlayer(title) {
-    ui.view = "player";
-    $("library").classList.add("hidden"); $("player").classList.remove("hidden");
+    show("player");
+    $("backLabel").textContent = backName();
     $("title").textContent = title || "";
     lastIcon = "";
     ctx2d.fillStyle = "#000"; ctx2d.fillRect(0, 0, canvas.width, canvas.height);
@@ -785,11 +827,16 @@
     stopLoops(); playSeq++;
     if (seekTimer) { clearTimeout(seekTimer); seekTimer = null; }
     if (wasPlaying) get("/stop", cur.seekable ? { t: p.toFixed(2) } : {}).catch(function () {});
-    ui.playing = false; ui.busy = false; ui.seekTarget = null; ui.view = "library";
+    ui.playing = false; ui.busy = false; ui.seekTarget = null;
     hideMsg();
-    $("player").classList.add("hidden"); $("library").classList.remove("hidden");
     if (wakeLock) { try { wakeLock.release(); } catch (e) {} }
-    setTimeout(loadLibrary, wasPlaying ? 400 : 0);
+    if (ui.origin === "youtube") {       // back to the same results, same scroll offset
+      ytMarkProgress(cur.src, cur.seekable ? p : 0);
+      show("youtube");
+    } else {
+      show("library");
+      setTimeout(loadLibrary, wasPlaying ? 400 : 0);
+    }
   }
 
   $("playBtn").addEventListener("click", function (e) { e.stopPropagation(); togglePlay(); pokeUi(); });
@@ -841,12 +888,14 @@
     var b = document.createElement("button"); b.className = "tile";
     var th = document.createElement("div"); th.className = "thumb";
     th.textContent = (o.name || "?").charAt(0).toUpperCase();
-    if (o.thumb) {
+    if (o.thumb || o.img) {
       var img = new Image(); img.alt = ""; img.loading = "lazy";
+      img.referrerPolicy = "no-referrer";
       img.onerror = function () { img.remove(); };
-      img.src = rawUrl("/thumb", { src: o.thumb });
+      img.src = o.img || rawUrl("/thumb", { src: o.thumb });
       th.appendChild(img);
     }
+    if (o.corner) { var cn = document.createElement("span"); cn.className = "corner"; cn.textContent = o.corner; th.appendChild(cn); }
     if (o.badge) { var bd = document.createElement("span"); bd.className = "badge"; bd.textContent = o.badge; th.appendChild(bd); }
     if (o.duration && o.position > 1) {
       var pr = document.createElement("div"); pr.className = "prog";
@@ -939,6 +988,56 @@
     open(u, "", null);
   });
 
+  // ------------------------------------------------------------ YouTube view
+  // Search runs on the server (yt-dlp, public results only). A result plays
+  // through the same /play pipeline as a pasted link, by its watch URL.
+  var yt = { seq: 0, query: "", tiles: {} };
+  function ytTile(r) {
+    var bits = [];
+    if (r.live) bits.push("Live now");
+    else if (r.position > 5) bits.push("Resume " + fmt(r.position));
+    if (r.channel) bits.push(r.channel);
+    var el = tile({ name: r.title, meta: bits.join(" · "), img: r.thumbnail, badge: r.live ? "Live" : "",
+                    corner: !r.live && r.duration ? fmt(r.duration) : "", position: r.position, duration: r.duration,
+                    onTap: function () { $("ytInput").blur(); open(r.url, r.title, null); } });
+    yt.tiles[r.url] = { el: el, r: r };
+    return el;
+  }
+  function ytMarkProgress(src, pos) {    // show the resume point on the tile just watched
+    var t = yt.tiles[src];
+    if (!t || t.r.live || !t.el.parentNode) return;
+    t.r.position = pos || 0;
+    t.el.parentNode.replaceChild(ytTile(t.r), t.el);
+  }
+  function ytNote(text) { var n = $("ytNote"); n.textContent = text || ""; n.classList.toggle("hidden", !text); }
+  async function ytSearch(q) {
+    q = (q || "").trim();
+    if (!q) { $("ytInput").focus(); return; }
+    var seq = ++yt.seq;
+    yt.query = q; yt.tiles = {};
+    $("ytInput").blur();
+    $("ytGrid").innerHTML = ""; ytNote("");
+    $("ytBusy").classList.remove("hidden");
+    window.scrollTo(0, 0);
+    try {
+      var d = await getJSON("/api/ytsearch", { q: q });
+      if (seq !== yt.seq) return;
+      var res = d.results || [];
+      res.forEach(function (r) { $("ytGrid").appendChild(ytTile(r)); });
+      if (!res.length) ytNote("No videos found for \u201c" + q + "\u201d.");
+    } catch (e) {
+      if (seq !== yt.seq) return;
+      ytNote(e.message || "The search failed.");
+    }
+    $("ytBusy").classList.add("hidden");
+  }
+  $("ytForm").addEventListener("submit", function (e) { e.preventDefault(); ytSearch($("ytInput").value); });
+  $("ytOpen").addEventListener("click", function () {
+    show("youtube");
+    if (!yt.query) $("ytInput").focus();
+  });
+  $("ytBack").addEventListener("click", function () { show("library"); loadLibrary(); });
+
   // ------------------------------------------------------------ boot
   (async function () {
     baseMode = "jpeg";
@@ -949,6 +1048,7 @@
       } catch (e) {}
     }
     loadLibrary();
+    if (location.hash === "#youtube") show("youtube");
   })();
 })();
 </script>
