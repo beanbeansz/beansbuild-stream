@@ -28,7 +28,7 @@ canvas, audio travels on a completely separate path.
 ## Run it
 
 On the Mac (ffmpeg on PATH, Python 3 standard library only; yt-dlp on PATH
-or next to the script if you want page links):
+or next to the script if you want page links and YouTube browsing):
 
     cd ~/beansbuild-stream/stream-server
     PATH="$PWD:$PATH" nohup python3 stream_server.py \
@@ -160,6 +160,38 @@ requests; an outdated yt-dlp is the usual cause of sudden failures. Seeking
 in a link is done by ffmpeg over HTTP and can take a few seconds longer than
 in a local file. Playlists play their first entry only.
 
+## YouTube browsing
+
+The library has a **YouTube** button. It opens a search view: one large
+field and a grid of result tiles (thumbnail, title, channel, duration, a
+LIVE badge on live streams). Tap a tile and it plays through the same
+pipeline as a pasted link, decoded on the Mac and drawn on the canvas, with
+the same controls, resume point and live handling. The player's back button
+reads "Results" and returns to the same results, query and scroll position.
+`/player#youtube` opens the view directly.
+
+- **How it searches.** `/api/ytsearch?q=<query>` runs yt-dlp in
+  flat-playlist mode over YouTube search and returns up to 20 results.
+  Videos only: channels, playlists and not-yet-started premieres are
+  dropped. A search takes a few seconds; the same query is answered from
+  memory for 5 minutes.
+- **Public content only.** There is no Google sign-in and no account
+  feature: no subscriptions, history, recommendations or private videos.
+  yt-dlp runs with `--ignore-config`, without cookies or credentials.
+  Videos that need a login, a purchase or an age check appear in results
+  but will not play (the player shows yt-dlp's reason).
+- **Same DRM limits as page links.** Rented or purchased movies and YouTube
+  TV are copy-protected and are not played; nothing here tries to get
+  around that.
+- **Thumbnails** are loaded by the truck's browser straight from
+  `i.ytimg.com` (no referrer is sent); everything else goes through the
+  Mac.
+- **Without yt-dlp** the search answers `503` with the same "Link support
+  is unavailable" error as page links, shown in the view.
+- **Errors** carry a `code`: `no_ytdlp`, `bad_query` (empty), or
+  `search_failed` (yt-dlp's message included, for example when YouTube
+  rate-limits the Mac).
+
 ## Endpoints
 
 All need the cookie (or `?k=<token>`) when `--token` is set; otherwise `401`.
@@ -172,6 +204,7 @@ All need the cookie (or `?k=<token>`) when `--token` is set; otherwise `401`.
 | `/play?src=S&t=SEC` | restart the session at source S and position SEC (input-side `-ss`). `src`: a title path relative to `--media`, a direct media URL, a page link (see Page links), or `test`. No `src` = current source; no `t` = saved position |
 | `/stop?t=SEC` | pause: stop decoding now, remember SEC |
 | `/api/library` | `{media, items: [{name, src, folder, size, mtime, position, duration, updated}], links: [{name, src, host, position, duration, live, updated}], link_support, now}` |
+| `/api/ytsearch?q=Q` | `{query, results: [{id, url, title, channel, duration, live, thumbnail, position}], cached}`. `duration` is `null` for live results; `position` is the saved resume point |
 | `/thumb?src=S` | JPEG poster for a title (cached in `.thumbs/`) |
 | `/seg?i=N&s=SESSION` | H.264 segment N |
 | `/audio?s=SESSION&d=DELAY` | PCM stream; add `poll=1&from=BYTE` for polling |
@@ -209,6 +242,11 @@ holder supplies, including addresses on the Mac's own network.
   page, and with a stand-in emitting YouTube-style (separate video + audio)
   and Twitch-style (live) metadata. Real YouTube, Twitch and Vimeo were not
   reachable from the development sandbox and are unverified.
+- YouTube search was tested only with a stand-in yt-dlp that emits
+  flat-playlist search output (videos, a live result, a channel, a playlist,
+  an upcoming premiere, a duplicate). The real search could not be reached
+  from the development sandbox, so the exact fields real results carry
+  (`live_status`, `channel`, `duration`) are unverified against YouTube.
 - Not yet run on the Mac: the `h264_videotoolbox` branch (falls back to
   libx264 if it fails) and Tailscale Funnel in front of the chunked `/audio`
   stream (the player switches to polling if no audio bytes arrive).
