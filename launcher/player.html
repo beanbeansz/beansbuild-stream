@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Mac Stream · BeansBuild</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: #f5f5f4; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  #wrap { display: flex; flex-direction: column; height: 100%; }
+  #stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+  canvas { max-width: 100%; max-height: 100%; width: auto; height: auto; background: #000; }
+  #bar { display: flex; align-items: center; gap: 14px; padding: 12px 18px; background: #111; border-top: 1px solid #262626; }
+  button { font-size: 19px; font-weight: 600; padding: 12px 26px; border-radius: 12px; border: 1px solid #3f3f46; cursor: pointer; background: #e11d48; color: #fff; border-color: #e11d48; }
+  button.ghost { background: #1c1c1e; color: #f5f5f4; border-color: #3f3f46; }
+  #status { font-size: 15px; color: #a1a1aa; }
+  #live { width: 11px; height: 11px; border-radius: 50%; background: #52525b; flex: none; }
+  #live.on { background: #22c55e; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage"><canvas id="screen" width="1280" height="720"></canvas></div>
+  <div id="bar">
+    <div id="live"></div>
+    <button id="playBtn">Play</button>
+    <button id="fsBtn" class="ghost">Fullscreen</button>
+    <span id="status">Stopped. The picture is decoded on the Mac and drawn here frame by frame. Sound runs on its own path.</span>
+  </div>
+</div>
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  var BASE = (params.get("server") || (location.protocol + "//" + location.host)).replace(/\/$/, "");
+  var canvas = document.getElementById("screen");
+  var ctx = canvas.getContext("2d");
+  var statusEl = document.getElementById("status");
+  var liveEl = document.getElementById("live");
+  var playBtn = document.getElementById("playBtn");
+  var running = false;
+  var mode = "none";
+  var fps = 24;
+  var framesDrawn = 0;
+  var statTimer = null;
+  function setStatus(t) { statusEl.textContent = t; }
+  var pendingBitmap = null;
+  var pendingFrame = null;
+  function drawLoop() {
+    if (pendingFrame) {
+      var f = pendingFrame; pendingFrame = null;
+      try { ctx.drawImage(f, 0, 0, canvas.width, canvas.height); } catch (e) {}
+      f.close(); framesDrawn++;
+    } else if (pendingBitmap) {
+      var b = pendingBitmap; pendingBitmap = null;
+      try { ctx.drawImage(b, 0, 0, canvas.width, canvas.height); } catch (e) {}
+      if (b.close) b.close(); framesDrawn++;
+    }
+    if (running) requestAnimationFrame(drawLoop);
+  }
+  var audioCtx = null, nextTime = 0, audioAbort = null;
+  function startAudio() {
+    stopAudio();
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    nextTime = audioCtx.currentTime + 0.15;
+    audioAbort = new AbortController();
+    fetch(BASE + "/audio", { signal: audioAbort.signal }).then(function (resp) {
+      var reader = resp.body.getReader();
+      var leftover = null;
+      function pump() {
+        reader.read().then(function (res) {
+          if (res.done || !running) return;
+          var data = res.value;
+          if (leftover) { var merged = new Uint8Array(leftover.length + data.length); merged.set(leftover); merged.set(data, leftover.length); data = merged; leftover = null; }
+          if (data.length % 2) { leftover = data.slice(data.length - 1); data = data.slice(0, data.length - 1); }
+          var n = data.length / 2;
+          var buf = audioCtx.createBuffer(1, n, 22050);
+          var ch = buf.getChannelData(0);
+          var view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+          for (var i = 0; i < n; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
+          var src = audioCtx.createBufferSource(); src.buffer = buf; src.connect(audioCtx.destination);
+          if (nextTime < audioCtx.currentTime) nextTime = audioCtx.currentTime + 0.05;
+          src.start(nextTime); nextTime += buf.duration; pump();
+        }).catch(function () {});
+      }
+      pump();
+    }).catch(function () {});
+  }
+  function stopAudio() {
+    if (audioAbort) { try { audioAbort.abort(); } catch (e) {} audioAbort = null; }
+    if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+  }
+  function splitNals(u8) {
+    var nals = [], i = 0, start = -1, hdr = -1;
+    for (i = 0; i + 2 < u8.length; i++) {
+      if (u8[i] === 0 && u8[i + 1] === 0 && u8[i + 2] === 1) {
+        if (start >= 0) nals.push(u8.subarray(hdr, i - (i > 0 && u8[i - 1] === 0 ? 1 : 0)));
+        var sc = (i > 0 && u8[i - 1] === 0) ? i - 1 : i;
+        start = sc; hdr = i + 3; i += 2;
+      }
+    }
+    if (start >= 0) nals.push(u8.subarray(hdr));
+    return nals;
+  }
+  function buildAvcC(sps, pps) {
+    var out = new Uint8Array(11 + sps.length + pps.length); var o = 0;
+    out[o++] = 1; out[o++] = sps[1]; out[o++] = sps[2]; out[o++] = sps[3]; out[o++] = 0xFF; out[o++] = 0xE1;
+    out[o++] = (sps.length >> 8) & 0xFF; out[o++] = sps.length & 0xFF; out.set(sps, o); o += sps.length;
+    out[o++] = 1; out[o++] = (pps.length >> 8) & 0xFF; out[o++] = pps.length & 0xFF; out.set(pps, o); return out;
+  }
+  function hexByte(b) { return ("0" + b.toString(16)).slice(-2); }
+  var decoder = null, frameCounter = 0, waitingForKey = false;
+  function feedSegment(u8) {
+    var nals = splitNals(u8); var i, nal, t;
+    if (!decoder) {
+      var sps = null, pps = null;
+      for (i = 0; i < nals.length; i++) { t = nals[i][0] & 0x1F; if (t === 7) sps = nals[i]; if (t === 8) pps = nals[i]; }
+      if (!sps || !pps) return;
+      decoder = new VideoDecoder({
+        output: function (frame) { if (pendingFrame) { try { pendingFrame.close(); } catch (e) {} } pendingFrame = frame; },
+        error: function (e) { fallBackToJpeg("decoder error"); }
+      });
+      decoder.configure({ codec: "avc1." + hexByte(sps[1]) + hexByte(sps[2]) + hexByte(sps[3]), description: buildAvcC(sps, pps), optimizeForLatency: true });
+    }
+    var aus = [], cur = null;
+    for (i = 0; i < nals.length; i++) {
+      nal = nals[i]; t = nal[0] & 0x1F;
+      if (t === 9) { if (cur) aus.push(cur); cur = { key: false, parts: [] }; continue; }
+      if (!cur) cur = { key: false, parts: [] };
+      if (t === 5) cur.key = true;
+      if (t === 7 || t === 8) continue;
+      cur.parts.push(nal);
+    }
+    if (cur) aus.push(cur);
+    for (i = 0; i < aus.length; i++) {
+      var au = aus[i];
+      var ts = Math.round(frameCounter * 1000000 / fps); frameCounter++;
+      if (!au.parts.length) continue;
+      if (waitingForKey && !au.key) continue;
+      if (decoder.decodeQueueSize > 4 && !au.key) { waitingForKey = true; continue; }
+      if (au.key) waitingForKey = false;
+      var size = 0, j;
+      for (j = 0; j < au.parts.length; j++) size += 4 + au.parts[j].length;
+      var data = new Uint8Array(size), o = 0;
+      for (j = 0; j < au.parts.length; j++) { var p = au.parts[j]; data[o++] = (p.length >>> 24) & 0xFF; data[o++] = (p.length >>> 16) & 0xFF; data[o++] = (p.length >>> 8) & 0xFF; data[o++] = p.length & 0xFF; data.set(p, o); o += p.length; }
+      try { decoder.decode(new EncodedVideoChunk({ type: au.key ? "key" : "delta", timestamp: ts, duration: Math.round(1000000 / fps), data: data })); } catch (e) { fallBackToJpeg("decode failed"); return; }
+    }
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function getStatus() { return fetch(BASE + "/status.json", { cache: "no-store" }).then(function (r) { return r.json(); }); }
+  async function runH264() {
+    var st = await getStatus();
+    if (st.fps) fps = st.fps;
+    var next = st.seg_latest; var misses = 0;
+    while (running && mode === "h264") {
+      if (next < 0) { await sleep(400); st = await getStatus(); next = st.seg_latest; continue; }
+      try {
+        var resp = await fetch(BASE + "/seg?i=" + next, { cache: "no-store" });
+        if (resp.status === 404) { misses++; if (misses > 12) { st = await getStatus(); next = st.seg_latest; misses = 0; } else await sleep(250); continue; }
+        misses = 0; var buf = await resp.arrayBuffer(); feedSegment(new Uint8Array(buf)); next++;
+      } catch (e) { await sleep(500); }
+    }
+  }
+  async function runJpeg() {
+    while (running && mode === "jpeg") {
+      try {
+        var resp = await fetch(BASE + "/frame.jpg", { cache: "no-store" });
+        if (!resp.ok) { await sleep(400); continue; }
+        var blob = await resp.blob(); var bmp = await createImageBitmap(blob);
+        if (pendingBitmap && pendingBitmap.close) pendingBitmap.close(); pendingBitmap = bmp;
+      } catch (e) { await sleep(400); }
+    }
+  }
+  function fallBackToJpeg(why) { if (mode !== "h264") return; mode = "jpeg"; if (decoder) { try { decoder.close(); } catch (e) {} decoder = null; } runJpeg(); }
+  function startStats() {
+    var last = framesDrawn;
+    statTimer = setInterval(function () { var now = framesDrawn; var rate = now - last; last = now; setStatus("Playing · " + (mode === "h264" ? "H.264 (WebCodecs)" : "JPEG frames") + " · " + rate + " fps drawn · from " + BASE); }, 1000);
+  }
+  playBtn.addEventListener("click", function () {
+    if (!running) {
+      running = true; framesDrawn = 0; frameCounter = 0; waitingForKey = false; playBtn.textContent = "Stop"; liveEl.className = "on";
+      mode = ("VideoDecoder" in window) ? "h264" : "jpeg"; setStatus("Connecting to " + BASE + " …"); startAudio(); requestAnimationFrame(drawLoop);
+      if (mode === "h264") { runH264().catch(function () { fallBackToJpeg("h264 loop failed"); }); } else runJpeg(); startStats();
+    } else {
+      running = false; playBtn.textContent = "Play"; liveEl.className = ""; stopAudio();
+      if (decoder) { try { decoder.close(); } catch (e) {} decoder = null; }
+      if (statTimer) { clearInterval(statTimer); statTimer = null; }
+      setStatus("Stopped.");
+    }
+  });
+  document.getElementById("fsBtn").addEventListener("click", function () {
+    var el = document.getElementById("wrap");
+    if (document.fullscreenElement) document.exitFullscreen(); else if (el.requestFullscreen) el.requestFullscreen();
+  });
+})();
+</script>
+</body>
+</html>
