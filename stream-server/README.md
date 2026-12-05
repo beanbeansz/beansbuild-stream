@@ -27,7 +27,8 @@ canvas, audio travels on a completely separate path.
 
 ## Run it
 
-On the Mac (ffmpeg on PATH, Python 3 standard library only):
+On the Mac (ffmpeg on PATH, Python 3 standard library only; yt-dlp on PATH
+or next to the script if you want page links):
 
     cd ~/beansbuild-stream/stream-server
     PATH="$PWD:$PATH" nohup python3 stream_server.py \
@@ -109,6 +110,56 @@ to `positions.json` next to the script every 5 s, on pause and on stop.
 `/play` without `t` resumes 2 s before the saved position. Reaching the end
 resets it to 0.
 
+## Page links (yt-dlp)
+
+The library view has a "Paste a link" box. Paste a page address from
+YouTube, Twitch, Vimeo or any other site yt-dlp supports (or call
+`/play?src=<page-url>`) and the server resolves it to a media stream and
+plays it through the same pipeline. A scheme is optional (`youtu.be/xyz`
+works).
+
+- **Install.** yt-dlp is an external binary like ffmpeg. Put `yt-dlp` (or
+  the macOS standalone `yt-dlp_macos`) next to `stream_server.py` or on
+  PATH. The startup log says whether it was found and which version. Sites
+  change often, so keep it current (`yt-dlp -U`).
+- **Without it** page links answer `503` "Link support is unavailable" and
+  the library shows a note; library titles and direct video URLs are
+  unaffected.
+- **What gets picked.** One combined file of 480-720p when the site has one
+  (Twitch, Vimeo); otherwise separate video (up to 720p) and audio, both
+  opened as inputs of the one session ffmpeg (YouTube, whose only combined
+  file is 360p); otherwise whatever single file exists.
+- **Title, duration, live.** Taken from yt-dlp's metadata. `/play` waits for
+  the resolution (a few seconds the first time) so its answer already has
+  the real title, or a plain error.
+- **Cache.** A resolution is kept per page URL for as long as the server
+  runs (refreshed after 3 hours), so pause and seek, which send the original
+  page URL again, restart instantly. If ffmpeg cannot open a cached media
+  URL the server resolves once more and retries.
+- **Live streams** (Twitch live, YouTube live): no duration, not seekable,
+  position counts from when you joined, the player hides the scrub bar and
+  the seek buttons and shows LIVE.
+- **Recent links** appear as tiles under the box, with their resume point.
+- **Copy-protected services.** Netflix, Disney+, Hulu, Max, Prime Video,
+  Apple TV+, YouTube TV, Paramount+, Peacock, discovery+, Crunchyroll, ESPN,
+  STARZ, Showtime, Spotify and Apple Music are recognised by domain and
+  refused before yt-dlp runs: `/play` answers `422` with
+  `{"error": "... its copy protection (DRM) prevents restreaming ...",
+  "code": "drm", "service": "Netflix", "open_url": "https://www.netflix.com"}`.
+  The player shows that text and a button that opens the service's own
+  player. The server never attempts to get around DRM, never reads browser
+  cookies and never uses account credentials: yt-dlp is always run with
+  `--ignore-config`.
+- **Other errors** from `/play` carry a `code`: `no_ytdlp`, `unsupported`
+  (no video found at the link), `resolve_failed` (yt-dlp's own message is
+  included).
+
+Limits: anything that needs a login, a purchase or an age check will not
+resolve. YouTube and others sometimes block or throttle server-side
+requests; an outdated yt-dlp is the usual cause of sudden failures. Seeking
+in a link is done by ffmpeg over HTTP and can take a few seconds longer than
+in a local file. Playlists play their first entry only.
+
 ## Endpoints
 
 All need the cookie (or `?k=<token>`) when `--token` is set; otherwise `401`.
@@ -117,10 +168,10 @@ All need the cookie (or `?k=<token>`) when `--token` is set; otherwise `401`.
 | --- | --- |
 | `/login?k=T` | set the HttpOnly cookie, redirect to `/player`. Browsers without it get a small token form |
 | `/player` | library + player page |
-| `/status.json` | `session`, `state` (`idle` `starting` `playing` `ended` `error`), `decoding`, `viewers`, `source`, `title`, `position`, `offset`, `duration`, `seekable`, `seg_latest`, `fps`, `encoder`, `has_audio`, `mjpeg`, `error` |
-| `/play?src=S&t=SEC` | restart the session at source S and position SEC (input-side `-ss`). `src`: a title path relative to `--media`, an http(s) URL, or `test`. No `src` = current source; no `t` = saved position |
+| `/status.json` | `session`, `state` (`idle` `starting` `playing` `ended` `error`), `decoding`, `viewers`, `source`, `title`, `position`, `offset`, `duration`, `seekable`, `live`, `seg_latest`, `fps`, `encoder`, `has_audio`, `mjpeg`, `error` |
+| `/play?src=S&t=SEC` | restart the session at source S and position SEC (input-side `-ss`). `src`: a title path relative to `--media`, a direct media URL, a page link (see Page links), or `test`. No `src` = current source; no `t` = saved position |
 | `/stop?t=SEC` | pause: stop decoding now, remember SEC |
-| `/api/library` | `{media, items: [{name, src, folder, size, mtime, position, duration, updated}], now}` |
+| `/api/library` | `{media, items: [{name, src, folder, size, mtime, position, duration, updated}], links: [{name, src, host, position, duration, live, updated}], link_support, now}` |
 | `/thumb?src=S` | JPEG poster for a title (cached in `.thumbs/`) |
 | `/seg?i=N&s=SESSION` | H.264 segment N |
 | `/audio?s=SESSION&d=DELAY` | PCM stream; add `poll=1&from=BYTE` for polling |
@@ -154,6 +205,10 @@ holder supplies, including addresses on the Mac's own network.
 
 ## Known limits
 
+- Page links were tested with the real yt-dlp only against a local test
+  page, and with a stand-in emitting YouTube-style (separate video + audio)
+  and Twitch-style (live) metadata. Real YouTube, Twitch and Vimeo were not
+  reachable from the development sandbox and are unverified.
 - Not yet run on the Mac: the `h264_videotoolbox` branch (falls back to
   libx264 if it fails) and Tailscale Funnel in front of the chunked `/audio`
   stream (the player switches to polling if no audio bytes arrive).

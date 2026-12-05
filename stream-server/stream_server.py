@@ -16,7 +16,9 @@ Endpoints (all but /login need the token when --token is set):
   /login?k=TOKEN        set the auth cookie, redirect to /player
   /player               the player page (library + full-screen player)
   /status.json          session, state, source, position, duration, viewers ...
-  /play?src=S&t=SEC     restart the session at source S, position SEC
+  /play?src=S&t=SEC     restart the session at source S, position SEC. S is a
+                        library title, a direct media URL, or a page link
+                        (YouTube, Twitch, Vimeo ...) resolved with yt-dlp
   /stop?t=SEC           pause: stop decoding now and remember the position
   /api/library          JSON list of the --media folder
   /thumb?src=S          JPEG poster for a library title
@@ -29,7 +31,9 @@ Endpoints (all but /login need the token when --token is set):
 Usage:
   python3 stream_server.py [SOURCE] [--port 8377] [--fps 24]
                            [--token T] [--media DIR] [--bind ADDR]
-Requires ffmpeg on PATH. Python standard library only.
+Requires ffmpeg on PATH. Python standard library only. Page links also need
+yt-dlp (on PATH or next to this script); without it they are refused and
+everything else keeps working.
 """
 import argparse
 import atexit
@@ -46,6 +50,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -83,6 +88,8 @@ class Config:
     bitrate = "4M"
     origins = ()
     encoder = "libx264"
+    ytdlp = None                # path of the yt-dlp binary, None when missing
+    hls_picky = False           # ffmpeg knows -extension_picky (7.1+)
 
 
 CFG = Config()
@@ -99,9 +106,15 @@ def is_url(s):
 # ---------------------------------------------------------------- sources
 
 class SourceError(Exception):
-    def __init__(self, code, msg):
+    def __init__(self, status, msg, **extra):
         super().__init__(msg)
-        self.code = code
+        self.code = status          # HTTP status; extra["code"] is the machine-readable reason
+        self.extra = extra
+
+    def as_json(self):
+        d = {"error": str(self)}
+        d.update(self.extra)
+        return d
 
 
 def resolve_source(src):
@@ -141,6 +154,10 @@ def title_of(key):
     if key is None:
         return "Test pattern"
     if is_url(key):
+        ent = _links.get(key)
+        t = (ent and ent.get("title")) or POS.get(key).get("title")
+        if t:
+            return t
         u = urlparse(key)
         tail = os.path.basename(u.path.rstrip("/"))
         return tail or u.netloc
@@ -194,6 +211,189 @@ def cached_duration(path):
     return info["duration"] if info else None
 
 
+
+# ---------------------------------------------------------------- page links
+
+# Services whose streams are Widevine/FairPlay protected. yt-dlp cannot (and
+# this server will not try to) produce a playable stream for them: /play
+# answers with a plain explanation and the address of the service's own player.
+DRM_SERVICES = [
+    ("netflix.com", "Netflix", "https://www.netflix.com"),
+    ("disneyplus.com", "Disney+", "https://www.disneyplus.com"),
+    ("hulu.com", "Hulu", "https://www.hulu.com"),
+    ("max.com", "Max", "https://www.max.com"),
+    ("hbomax.com", "Max", "https://www.max.com"),
+    ("primevideo.com", "Prime Video", "https://www.primevideo.com"),
+    ("tv.apple.com", "Apple TV+", "https://tv.apple.com"),
+    ("tv.youtube.com", "YouTube TV", "https://tv.youtube.com"),
+    ("paramountplus.com", "Paramount+", "https://www.paramountplus.com"),
+    ("peacocktv.com", "Peacock", "https://www.peacocktv.com"),
+    ("discoveryplus.com", "discovery+", "https://www.discoveryplus.com"),
+    ("crunchyroll.com", "Crunchyroll", "https://www.crunchyroll.com"),
+    ("espn.com", "ESPN", "https://www.espn.com/watch/"),
+    ("starz.com", "STARZ", "https://www.starz.com"),
+    ("sho.com", "Showtime", "https://www.sho.com"),
+    ("open.spotify.com", "Spotify", "https://open.spotify.com"),
+    ("music.apple.com", "Apple Music", "https://music.apple.com"),
+]
+DIRECT_EXT = (".mp4", ".m4v", ".mkv", ".mov", ".webm", ".avi", ".ts", ".m2ts", ".flv",
+              ".mpg", ".mpeg", ".m3u8", ".mpd", ".mp3", ".aac", ".ogv")
+DIRECT_TYPES = ("video/", "audio/", "application/vnd.apple.mpegurl", "application/x-mpegurl",
+                "application/dash+xml", "application/octet-stream")
+# One combined file of 480-720p if the site has one; otherwise separate
+# video (<=720p) + audio; then whatever single file exists. Fragmented DASH
+# is skipped because ffmpeg cannot pull it from a bare URL.
+YTDLP_FORMAT = ("best[height<=720][height>=480][vcodec!=none][acodec!=none][protocol!*=dash]/"
+                "bv*[height<=720][protocol!*=dash]+ba[protocol!*=dash]/"
+                "best[height<=720][protocol!*=dash]/best[protocol!*=dash]/best")
+LINK_TTL = 3 * 3600             # resolved media URLs expire; re-resolve after this
+_links = {}                     # page URL -> resolved entry (kept for the server's lifetime)
+_direct = set()                 # URLs known to be plain media, not pages
+_resolve_lock = threading.Lock()
+
+
+def find_tool(*names):
+    """A helper binary next to this script (how the Mac keeps them) or on PATH."""
+    for n in names:
+        p = os.path.join(HERE, n)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    for n in names:
+        p = shutil.which(n)
+        if p:
+            return p
+    return None
+
+
+def drm_service(url):
+    u = urlparse(url)
+    host = (u.hostname or "").lower()
+    for dom, name, home in DRM_SERVICES:
+        if host == dom or host.endswith("." + dom):
+            return name, home
+    if (host == "amazon.com" or host.endswith(".amazon.com")) and "/video" in u.path:
+        return "Prime Video", "https://www.primevideo.com"
+    return None
+
+
+def drm_error(name, home):
+    return SourceError(
+        422, f"{name} cannot be played here: its copy protection (DRM) prevents restreaming. "
+             f"Use the {name} tile in the launcher, which opens {name}'s own player.",
+        code="drm", service=name, open_url=home)
+
+
+def _looks_direct(url):
+    return urlparse(url).path.lower().endswith(DIRECT_EXT)
+
+
+def _sniff_direct(url):
+    """Without yt-dlp: ask the server what the URL is."""
+    try:
+        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            return (r.headers.get("Content-Type") or "").lower().startswith(DIRECT_TYPES)
+    except Exception:
+        return False
+
+
+def _run_ytdlp(url):
+    cmd = [CFG.ytdlp, "--ignore-config", "--no-playlist", "--no-warnings", "--no-progress",
+           "-J", "-f", YTDLP_FORMAT, "--", url]   # --ignore-config: no cookies, no logins, ever
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise SourceError(504, "The link took too long to resolve. Try again.", code="resolve_failed")
+    except OSError as e:
+        raise SourceError(503, f"Link support is unavailable: yt-dlp could not be run ({e}).", code="no_ytdlp")
+    if r.returncode != 0:
+        lines = [l for l in r.stderr.decode("utf-8", "replace").splitlines() if l.strip()]
+        msg = re.sub(r"^ERROR:\s*", "", lines[-1]) if lines else "yt-dlp failed"
+        low = msg.lower()
+        if "drm" in low:
+            raise SourceError(422, "This video cannot be played here: its copy protection (DRM) prevents "
+                                   "restreaming. Open it in the service's own player instead.",
+                              code="drm", service=urlparse(url).hostname or "This site", open_url=url)
+        if "unsupported url" in low:
+            raise SourceError(415, "No playable video was found at that link.", code="unsupported")
+        raise SourceError(502, "Could not open that link: " + msg[:300], code="resolve_failed")
+    try:
+        info = json.loads(r.stdout)
+    except ValueError:
+        raise SourceError(502, "Could not open that link: yt-dlp returned no metadata.", code="resolve_failed")
+    if info.get("_type") == "playlist":
+        entries = [e for e in (info.get("entries") or []) if e]
+        if not entries:
+            raise SourceError(415, "That link is an empty playlist.", code="unsupported")
+        info = entries[0]
+    fmts = info.get("requested_formats") or [info]
+    video = next((f for f in fmts if f.get("vcodec") not in (None, "none") and f.get("url")), None)
+    audio = next((f for f in fmts if f.get("acodec") not in (None, "none") and f.get("url")), None)
+    if video is None:
+        video = next((f for f in fmts if f.get("url") and f is not audio), None)
+    if video is None:
+        raise SourceError(415, "That link has no video stream this server can pull.", code="unsupported")
+    chosen = [video] if audio is None or audio is video else [video, audio]
+    inputs = []
+    for f in chosen:
+        hdr = dict(f.get("http_headers") or info.get("http_headers") or {})
+        inputs.append({"url": f["url"], "ua": hdr.pop("User-Agent", None),
+                       "headers": {k: v for k, v in hdr.items() if "\r" not in v and "\n" not in v},
+                       "hls": str(f.get("protocol") or "").startswith("m3u8")})
+    live = bool(info.get("is_live")) or info.get("live_status") == "is_live"
+    dur = info.get("duration")
+    has_audio = audio is not None
+    if len(chosen) == 1 and not live and (not dur or video.get("acodec") is None):
+        # the site gave no codec/duration details (plain file behind a page): ask ffmpeg
+        p = probe(video["url"])
+        dur = dur or p["duration"]
+        if video.get("acodec") is None:
+            has_audio = p["audio"] is not False
+    return {"kind": "link", "title": (info.get("title") or "").strip() or None,
+            "duration": float(dur) if dur and not live else None, "live": live,
+            "audio": has_audio, "inputs": inputs, "site": info.get("extractor_key"),
+            "height": video.get("height"), "resolved_at": time.time()}
+
+
+def resolve_link(url, force=False):
+    """yt-dlp resolution, cached per page URL so seeks do not resolve again."""
+    with _resolve_lock:
+        ent = _links.get(url)
+        if ent and not force and time.time() - ent["resolved_at"] < LINK_TTL:
+            return ent
+        ent = _run_ytdlp(url)
+        _links[url] = ent
+        log(f"link resolved: {ent['site']} {ent['title']!r} "
+            f"{'live' if ent['live'] else ent['duration']} {ent['height']}p inputs={len(ent['inputs'])}")
+        return ent
+
+
+def source_plan(key, force=False):
+    """What ffmpeg should open for a canonical source key. Raises SourceError
+    with a message fit to show the viewer."""
+    if key is None or not is_url(key):
+        return {"kind": "file", "inputs": [{"url": key}]}
+    direct = {"kind": "direct", "inputs": [{"url": key}]}
+    drm = drm_service(key)
+    if drm:
+        raise drm_error(*drm)
+    if key in _direct or _looks_direct(key):
+        return direct
+    if not CFG.ytdlp:
+        if _sniff_direct(key):
+            _direct.add(key)
+            return direct
+        raise SourceError(503, "Link support is unavailable: yt-dlp is not installed on the server. "
+                               "Library titles and direct video URLs still work.", code="no_ytdlp")
+    try:
+        return resolve_link(key, force)
+    except SourceError as e:
+        if e.extra.get("code") == "unsupported" and _sniff_direct(key):
+            _direct.add(key)        # a media URL without a telling extension
+            return direct
+        raise
+
 # ---------------------------------------------------------------- positions
 
 class Positions:
@@ -216,11 +416,22 @@ class Positions:
         with self.lock:
             return dict(self.data.get(key or "test", {}))
 
+    def links(self, limit=8):
+        """Recently played page links / URLs, newest first."""
+        with self.lock:
+            rows = [(k, dict(v)) for k, v in self.data.items() if is_url(k)]
+        rows.sort(key=lambda r: r[1].get("updated", 0), reverse=True)
+        return rows[:limit]
+
     def set(self, key, position, duration=None):
         if key is None:
             return
+        link = _links.get(key) if is_url(key) else None
         with self.lock:
             e = self.data.setdefault(key, {})
+            if link and link.get("title"):
+                e["title"] = link["title"]
+                e["live"] = bool(link.get("live"))
             e["position"] = round(max(0.0, float(position)), 2)
             if duration:
                 e["duration"] = round(float(duration), 2)
@@ -258,10 +469,27 @@ def detect_encoder():
     return "libx264"
 
 
-def build_cmd(source, offset, segdir, encoder, with_audio):
+def build_cmd(source, offset, segdir, encoder, with_audio, plan=None):
     fps = CFG.fps
     cmd = ["ffmpeg", "-v", "error", "-nostdin"]
-    if source is None:
+    amap = "0:a:0"
+    if plan and plan["kind"] == "link":
+        # resolved page link: one input, or separate video + audio inputs,
+        # all in this ONE process so both outputs still share a clock
+        for inp in plan["inputs"]:
+            cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+            if inp.get("ua"):
+                cmd += ["-user_agent", inp["ua"]]
+            if inp.get("headers"):
+                cmd += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in inp["headers"].items())]
+            if inp.get("hls") and CFG.hls_picky:
+                cmd += ["-extension_picky", "0"]     # sites serve HLS parts without .ts names
+            if offset > 0:
+                cmd += ["-ss", f"{offset:.3f}"]
+            cmd += ["-re", "-i", inp["url"]]
+        if len(plan["inputs"]) > 1:
+            amap = "1:a:0"
+    elif source is None:
         # one lavfi input carrying both streams: a counter picture and a tone
         # that beeps once a second, which makes A/V sync easy to judge
         graph = (f"testsrc2=size={WIDTH}x{HEIGHT}:rate={fps}[out0];"
@@ -293,7 +521,7 @@ def build_cmd(source, offset, segdir, encoder, with_audio):
             "-f", "segment", "-segment_time", "1", "-segment_time_delta", f"{0.5 / fps:.4f}",
             "-segment_format", "h264", os.path.join(segdir, "seg%06d.264")]
     if with_audio:
-        cmd += ["-map", "0:a:0", "-vn", "-af", "aresample=async=1:first_pts=0",
+        cmd += ["-map", amap, "-vn", "-af", "aresample=async=1:first_pts=0",
                 "-ar", str(AUDIO_RATE), "-ac", "1", "-c:a", "pcm_s16le",
                 "-f", "s16le", "-flush_packets", "1", "pipe:1"]
     return cmd
@@ -320,41 +548,75 @@ class Run:
         self.encoder = CFG.encoder
         self.has_audio = True
         self.duration = None
+        self.live = False
+        self.plan = None
         self.stopped = False        # killed on purpose (restart, idle, pause)
         self.exited = False         # ffmpeg is gone, scanner may take the last file
         self.finished = False       # exited and fully scanned
         self.exit_code = None
         self.error = None
         self.mjpeg = None
+        self._scanner = None
         self.started = time.time()
         threading.Thread(target=self._supervise, daemon=True).start()
 
     # -- lifecycle
     def _supervise(self):
-        info = probe(self.source)
+        try:
+            plan = source_plan(self.source)
+        except SourceError as e:
+            self._finish(1, str(e))
+            return
+        fresh = plan["kind"] != "link" or time.time() - plan["resolved_at"] < 30
+        code, err = self._attempts(plan)
+        if (code != 0 and not self.stopped and self.latest < 0 and not fresh):
+            # the cached media URL has gone stale: resolve once more and retry
+            log(f"session {self.sid}: cached link failed ({err}); resolving again")
+            try:
+                plan = source_plan(self.source, force=True)
+                code, err = self._attempts(plan)
+            except SourceError as e:
+                code, err = 1, str(e)
+        if code != 0 and self.latest < 0 and plan["kind"] == "link":
+            last = (err or "").strip().splitlines()[-1:] or ["no details"]
+            err = "Could not play that link: the site did not deliver the stream (" + last[0][:200] + ")"
+        self.exited = True
+        if self._scanner:
+            self._scanner.join(timeout=10)
+        self._finish(code, err if code != 0 else None)
+
+    def _attempts(self, plan):
+        """Run ffmpeg for this plan, falling back through encoder/audio variants.
+        Returns (exit code, error text)."""
+        self.plan = plan
+        if plan["kind"] == "link":
+            info = {"duration": plan["duration"], "audio": plan["audio"], "video": True}
+            self.live = plan["live"]
+        else:
+            info = probe(self.source)
         self.duration = info["duration"]
         if self.duration and not CFG.loop and self.offset >= self.duration:
             self.offset = 0.0
         if self.duration is None and is_url(self.source):
             self.offset = 0.0       # live stream: there is nothing to seek into
         if info["video"] is False:
-            self._finish(1, "source has no video stream")
-            return
+            return 1, "source has no video stream"
         audio = info["audio"] is not False
         variants = [(self.encoder, audio)]
         if self.encoder != "libx264":
             variants.append(("libx264", audio))
         if audio and info["audio"] is None:
             variants.append(("libx264", False))
-        scanner = threading.Thread(target=self._scan_loop, daemon=True)
-        scanner.start()
+        if self._scanner is None:
+            self._scanner = threading.Thread(target=self._scan_loop, daemon=True)
+            self._scanner.start()
         code, err = 1, None
         for encoder, with_audio in variants:
             if self.stopped:
                 break
             self.encoder, self.has_audio = encoder, with_audio
             errlog = os.path.join(self.segdir, "ffmpeg.log")
-            cmd = build_cmd(self.source, self.offset, self.segdir, encoder, with_audio)
+            cmd = build_cmd(self.source, self.offset, self.segdir, encoder, with_audio, plan)
             try:
                 with open(errlog, "wb") as ef:
                     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=ef,
@@ -385,9 +647,7 @@ class Run:
             if self.latest >= 0:
                 break
             log(f"session {self.sid}: ffmpeg ({encoder}, audio={with_audio}) failed: {err}")
-        self.exited = True
-        scanner.join(timeout=10)
-        self._finish(code, err if code != 0 else None)
+        return code, err
 
     def _finish(self, code, err):
         with self.cond:
@@ -682,6 +942,10 @@ class Controller:
             return run.position()
         return self.offset
 
+    def is_live(self):
+        ent = _links.get(self.source) if is_url(self.source) else None
+        return bool(ent and ent.get("live"))
+
     def viewers(self):
         now = time.time()
         with self.lock:
@@ -698,7 +962,8 @@ class Controller:
                 "position": round(self.position(), 2),
                 "offset": round(run.offset if run else self.offset, 3),
                 "duration": round(dur, 2) if dur else None,
-                "seekable": bool(dur) and self.source is not None,
+                "seekable": bool(dur) and self.source is not None and not self.is_live(),
+                "live": self.is_live(),
                 "loop": bool(CFG.loop and self.source is not None and not is_url(self.source)),
                 "fps": CFG.fps, "width": WIDTH, "height": HEIGHT,
                 "seg_latest": run.latest if run else -1,
@@ -724,7 +989,15 @@ class Controller:
     def play(self, key, t):
         # local files probe in milliseconds (and are cached): know the duration
         # up front so the very first status already says "seekable"
-        duration = probe(key)["duration"] if key is not None and not is_url(key) else None
+        # Page links are resolved here too (cached afterwards), so /play can
+        # answer with the real title or a plain error. Raises SourceError.
+        plan = source_plan(key)
+        if plan["kind"] == "link":
+            duration = plan["duration"]
+            if plan["live"]:
+                t = 0.0
+        else:
+            duration = probe(key)["duration"] if key is not None and not is_url(key) else None
         with self.lock:
             self._remember()
             if t is None:
@@ -878,7 +1151,11 @@ def list_library():
         missing = [os.path.join(CFG.media, i["src"]) for i in items if not i["duration"]]
         if missing:
             _probe_in_background(missing)
-    return {"media": bool(CFG.media), "items": items, "now": CTL.status()}
+    links = [{"name": v.get("title") or title_of(k), "src": k, "position": v.get("position", 0.0),
+              "duration": v.get("duration"), "live": bool(v.get("live")), "updated": v.get("updated", 0),
+              "host": urlparse(k).hostname or ""} for k, v in POS.links()]
+    return {"media": bool(CFG.media), "items": items, "links": links,
+            "link_support": bool(CFG.ytdlp), "now": CTL.status()}
 
 
 _bg_probe = {"busy": False}
@@ -1130,12 +1407,12 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- control
     def _play(self, q, cid):
-        try:
-            key = resolve_source(q["src"][0]) if "src" in q else CTL.source
-        except SourceError as e:
-            return self._json(e.code, {"error": str(e)})
         t = _qfloat(q, "t")
-        CTL.play(key, t)
+        try:
+            key = resolve_source(q["src"][0].strip()) if "src" in q else CTL.source
+            CTL.play(key, t)
+        except SourceError as e:
+            return self._json(e.code, e.as_json())
         CTL.touch(cid, autostart=False)
         self._json(200, CTL.status())
 
@@ -1340,6 +1617,13 @@ def main():
             if not os.path.isfile(CFG.default_source):
                 sys.exit(f"source not found: {args.source}")
     CFG.encoder = detect_encoder()
+    CFG.ytdlp = find_tool("yt-dlp", "yt-dlp_macos")
+    try:
+        h = subprocess.run(["ffmpeg", "-hide_banner", "-h", "demuxer=hls"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, timeout=15).stdout
+        CFG.hls_picky = b"extension_picky" in h
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     CTL.source = CFG.default_source
     if CTL.source is not None:
         saved = POS.get(CTL.source).get("position", 0.0)
@@ -1351,6 +1635,16 @@ def main():
     log(f"stream server v3 on {args.bind}:{args.port}  source: {public_src(CTL.source)}  "
         f"encoder: {CFG.encoder}  auth: {'token' if CFG.token else 'none'}  "
         f"media: {CFG.media or '-'}  (decoding starts on first viewer)")
+    if CFG.ytdlp:
+        try:
+            ver = subprocess.run([CFG.ytdlp, "--ignore-config", "--version"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=30).stdout.decode().strip()
+        except (OSError, subprocess.TimeoutExpired):
+            ver = "version unknown"
+        log(f"yt-dlp: found at {CFG.ytdlp} ({ver}); page links (YouTube, Twitch, Vimeo ...) are enabled")
+    else:
+        log("yt-dlp: NOT found on PATH or next to this script; page links are disabled "
+            "(library titles and direct video URLs still work)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
