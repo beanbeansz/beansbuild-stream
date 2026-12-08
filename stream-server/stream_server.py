@@ -75,11 +75,15 @@ AUDIO_KEEP = 20.0               # seconds of PCM kept for late/polling clients
 SEG_KEEP = 30                   # segments kept on disk
 RESUME_REWIND = 2.0             # resume this much before the saved position
 SAVE_EVERY = 5.0
+# Buffer-ahead playback (files and VOD links, when the player asks with buf=1):
+ENC_AHEAD = 10                  # hold the encoder this many segments past the newest one fetched
+ENC_RESUME = 7                  # ... and let it run again below this
+BUF_SEG_KEEP = 90               # segments kept on disk for a buffered session
 END_SLACK = 5.0                 # a clean ffmpeg exit this close to the end (seconds) ...
 END_FRACTION = 0.98             # ... or this far through, means the title is finished
 VIDEO_EXT = {".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".ts", ".m2ts",
              ".mpg", ".mpeg", ".wmv", ".flv", ".3gp", ".ogv"}
-EXPOSED = "X-Session, X-Seg-Latest, X-Seg-Start, X-Seg-Frames, X-Stream-State, X-Audio-T, X-Audio-Next, X-Frame-T"
+EXPOSED = "X-Session, X-Seg-Latest, X-Seg-Start, X-Seg-Frames, X-Seg-Video, X-Stream-State, X-Audio-T, X-Audio-Next, X-Frame-T"
 
 
 class Config:
@@ -89,6 +93,7 @@ class Config:
     media = None
     default_source = None       # canonical key of the CLI SOURCE (None = test pattern)
     loop = False
+    buffer = True               # allow buffer-ahead sessions (--no-buffer turns it off)
     bitrate = "4M"
     origins = ()
     encoder = "libx264"
@@ -244,6 +249,23 @@ def session_fps(key):
             info = _probe_cache.get(key)
         return output_fps(info.get("fps") if info else None)
     return output_fps(probe(key).get("fps"))
+
+
+def session_buffered(key):
+    """May this source be encoded faster than real time and buffered by the
+    player? Only when it has a known length: files, VOD links, direct file
+    URLs. Live streams, the test pattern and --loop keep the real-time path.
+    Uses what is already known, like session_fps()."""
+    if key is None or CFG.loop or not CFG.buffer:
+        return False
+    if is_url(key):
+        ent = _links.get(key)
+        if ent:
+            return bool(ent.get("duration")) and not ent.get("live")
+        with _probe_lock:
+            info = _probe_cache.get(key)
+        return bool(info and info.get("duration"))
+    return bool(probe(key).get("duration"))
 
 
 def cached_duration(path):
@@ -599,8 +621,9 @@ def detect_encoder():
     return "libx264"
 
 
-def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, fps=None, live=False):
+def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, fps=None, live=False, pace=True):
     fps = fps or CFG.fps
+    re_flag = ["-re"] if pace else []       # buffered sessions read as fast as they can encode
     cmd = ["ffmpeg", "-v", "error", "-nostdin"]
     amap = "0:a:0"
     if plan and plan["kind"] == "link":
@@ -616,7 +639,7 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, fps=None, 
                 cmd += ["-extension_picky", "0"]     # sites serve HLS parts without .ts names
             if offset > 0:
                 cmd += ["-ss", f"{offset:.3f}"]
-            cmd += ["-re", "-i", inp["url"]]
+            cmd += re_flag + ["-i", inp["url"]]
         if len(plan["inputs"]) > 1:
             amap = "1:a:0"
     elif source is None:
@@ -632,7 +655,7 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, fps=None, 
             cmd += ["-stream_loop", "-1"]
         if offset > 0:
             cmd += ["-ss", f"{offset:.3f}"]
-        cmd += ["-re", "-i", source]
+        cmd += re_flag + ["-i", source]
     vf = (f"fps={fps}:start_time=0,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
           f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p")
     cmd += ["-map", "0:v:0", "-vf", vf]
@@ -661,7 +684,7 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, fps=None, 
 class Run:
     """One decode session: one ffmpeg process, its segments and its PCM."""
 
-    def __init__(self, sid, source, offset):
+    def __init__(self, sid, source, offset, buffered=False):
         self.sid = sid
         self.source = source
         self.offset = offset
@@ -691,7 +714,16 @@ class Run:
         self.mjpeg = None
         self._scanner = None
         self.started = time.time()
+        # -- buffer-ahead (see ENC_AHEAD): the encoder runs ahead of the viewer
+        self.buffered = bool(buffered) and session_buffered(source)
+        self.seg_keep = BUF_SEG_KEEP if self.buffered else SEG_KEEP
+        self.akeep = float(BUF_SEG_KEEP + ENC_AHEAD + 5) if self.buffered else AUDIO_KEEP
+        self.max_req = -1           # newest segment a client has asked for
+        self.view = 0.0             # media seconds the viewer has reached (client-reported)
+        self.held = False           # encoder currently paused by the throttle
         threading.Thread(target=self._supervise, daemon=True).start()
+        if self.buffered:
+            threading.Thread(target=self._throttle_loop, daemon=True).start()
 
     # -- lifecycle
     def _supervise(self):
@@ -751,7 +783,7 @@ class Run:
             errlog = os.path.join(self.segdir, "ffmpeg.log")
             live = self.live or (is_url(self.source) and not self.duration) or self.source is None
             cmd = build_cmd(self.source, self.offset, self.segdir, encoder, with_audio, plan,
-                            fps=self.fps, live=live)
+                            fps=self.fps, live=live, pace=not self.buffered)
             try:
                 with open(errlog, "wb") as ef:
                     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=ef,
@@ -761,6 +793,7 @@ class Run:
                 break
             with self.cond:
                 self.proc = proc
+                self.held = False
                 self.abuf = bytearray()
                 self.abase = self.atotal = 0
                 self.aeof = False
@@ -845,7 +878,7 @@ class Run:
                     self.segs[idx] = (path, self.frames, nframes)
                     self.frames += nframes
                     self.latest = max(self.latest, idx)
-                    old = [i for i in self.segs if i < self.latest - SEG_KEEP]
+                    old = [i for i in self.segs if i < self.latest - self.seg_keep]
                     for i in old:
                         try:
                             os.unlink(self.segs[i][0])
@@ -876,7 +909,7 @@ class Run:
         with self.cond:
             self.abuf += chunk
             self.atotal += len(chunk)
-            excess = (len(self.abuf) - int(AUDIO_KEEP * BPS)) & ~1
+            excess = (len(self.abuf) - int(self.akeep * BPS)) & ~1
             if excess > 65536:
                 del self.abuf[:excess]
                 self.abase += excess
@@ -929,15 +962,65 @@ class Run:
                 return b"", cursor
             return bytes(self.abuf[cursor - self.abase:lim - self.abase]), lim
 
+    # -- buffer-ahead
+    def _throttle_loop(self):
+        """Pause ffmpeg (SIGSTOP) once it is ENC_AHEAD segments past the newest
+        segment a client has fetched, continue it (SIGCONT) when that lead
+        shrinks. The player's own buffer sits on top of this lead."""
+        while not self.stopped and not self.finished:
+            proc = self.proc
+            if proc is not None and proc.poll() is None:
+                lead = self.latest - self.max_req
+                try:
+                    if not self.held and lead >= ENC_AHEAD:
+                        proc.send_signal(signal.SIGSTOP)
+                        self.held = True
+                    elif self.held and lead <= ENC_RESUME:
+                        proc.send_signal(signal.SIGCONT)
+                        self.held = False
+                except OSError:
+                    pass
+            time.sleep(0.1)
+
+    def note_client(self, idx=None, view=None):
+        """A client asked for segment idx and/or reports its playback time."""
+        with self.cond:
+            if idx is not None and self.max_req < idx <= self.latest + 2:
+                self.max_req = idx
+            if view is not None:
+                self.view = max(0.0, min(view, self.elapsed()))
+
+    def av_audio(self, first, n, wait=4.0):
+        """The PCM that belongs to frames [first, first+n): the same media
+        time span as that video segment, so the player needs no audio delay."""
+        a = int(round(first / self.fps * AUDIO_RATE)) * 2
+        b = int(round((first + n) / self.fps * AUDIO_RATE)) * 2
+        if not self.has_audio:
+            return bytes(b - a)                 # silent source: silence keeps the clock
+        with self.cond:
+            self.cond.wait_for(lambda: self.atotal >= b or self.aeof or self.stopped, timeout=wait)
+            lo, hi = max(a, self.abase), min(b, self.atotal)
+            data = bytes(self.abuf[lo - self.abase:hi - self.abase]) if hi > lo else b""
+        lead = min(b - a, max(0, lo - a))
+        return bytes(lead) + data + bytes(max(0, b - a - lead - len(data)))   # gaps become silence
+
     # -- clock
     def elapsed(self):
         return max(self.atotal / BPS, self.frames / self.fps)
 
-    def position(self):
+    def enc_position(self):
+        """How far the encoder has got."""
         p = self.offset + self.elapsed()
         if self.duration:
             p = p % self.duration if CFG.loop else min(p, self.duration)
         return p
+
+    def position(self):
+        """How far the viewer has got. The same thing, unless buffered."""
+        if not self.buffered:
+            return self.enc_position()
+        p = self.offset + min(self.view, self.elapsed())
+        return min(p, self.duration) if self.duration else p
 
 
 class Mjpeg:
@@ -1058,6 +1141,8 @@ class Controller:
         self.hold_until = 0.0
         self.clients = {}
         self.fps = CFG.fps          # frame rate of the latest session
+        self.want_buffer = False    # the player that started this title asked for buf=1
+        self.end_pending = False    # buffered: encoder finished, the viewer has not yet
         self.restarts = deque(maxlen=4)
 
     # -- state
@@ -1074,7 +1159,7 @@ class Controller:
     def position(self):
         run = self.run
         if run and not run.stopped and (run.latest >= 0 or run.atotal):
-            if run.finished and self.rest_state == "ended":
+            if run.finished and self.rest_state == "ended" and not self.end_pending:
                 return 0.0
             return run.position()
         return self.offset
@@ -1108,6 +1193,8 @@ class Controller:
                 "has_audio": run.has_audio if run else None,
                 "encoder": run.encoder if run else CFG.encoder,
                 "mjpeg": bool(run and run.mjpeg and not run.mjpeg.dead),
+                "buffered": bool(run and run.buffered),
+                "buf_seg": int(run.view) if run and run.buffered else None,
                 "error": self.error,
             }
 
@@ -1120,11 +1207,17 @@ class Controller:
         self.error = None
         self.rest_state = "idle"
         self.last_activity = time.time()
-        self.run = Run(self.sid, self.source, self.offset)
+        self.end_pending = False
+        self.run = Run(self.sid, self.source, self.offset, buffered=self.want_buffer)
         self.fps = self.run.fps
-        log(f"session {self.sid}: start {public_src(self.source)!r} at {self.offset:.1f}s, {self.fps} fps")
+        log(f"session {self.sid}: start {public_src(self.source)!r} at {self.offset:.1f}s, {self.fps} fps"
+            + (", buffered" if self.run.buffered else ""))
 
-    def play(self, key, t):
+    @staticmethod
+    def _near_end(pos, dur):
+        return bool(dur) and (pos >= dur - END_SLACK or pos >= dur * END_FRACTION)
+
+    def play(self, key, t, buffer=False):
         # local files probe in milliseconds (and are cached): know the duration
         # up front so the very first status already says "seekable"
         # Page links are resolved here too (cached afterwards), so /play can
@@ -1140,6 +1233,7 @@ class Controller:
             duration = probe(key)["duration"] if key is not None else None
         with self.lock:
             self._remember()
+            self.want_buffer = bool(buffer)
             if t is None:
                 saved = POS.get(key).get("position", 0.0) if key is not None else 0.0
                 t = max(0.0, saved - RESUME_REWIND) if saved > RESUME_REWIND else 0.0
@@ -1157,16 +1251,29 @@ class Controller:
             self.offset = run.position()
             self.duration = run.duration or self.duration
             POS.set(self.source, self.offset, run.duration)
+        elif run and not run.stopped and self.end_pending:
+            # buffered: the encoder is done, the viewer was still watching
+            vp = run.position()
+            self.offset = 0.0 if self._near_end(vp, run.duration) else vp
+            POS.set(self.source, self.offset, run.duration)
 
     def stop(self, t=None, reason="stopped"):
         with self.lock:
             self._remember()
+            pend, self.end_pending = self.end_pending, False
             run, self.run = self.run, None
             if run:
                 self.duration = run.duration or self.duration
                 run.stop()
                 log(f"session {run.sid}: {reason} at {self.offset:.1f}s")
-            if t is not None and self.source is not None and self.rest_state != "ended":
+            if pend:
+                # paused or left inside the buffered tail: that is not "finished"
+                if t is not None:
+                    self.offset = 0.0 if self._near_end(t, self.duration) else max(0.0, t)
+                    POS.set(self.source, self.offset, self.duration)
+                if self.offset > 0:
+                    self.rest_state = "idle"
+            elif t is not None and self.source is not None and self.rest_state != "ended":
                 self.offset = max(0.0, t)
                 POS.set(self.source, self.offset, self.duration)
         POS.save()
@@ -1190,7 +1297,8 @@ class Controller:
             if run is not self.run or run.stopped:
                 return
             dur = run.duration
-            pos = run.position() if run.latest >= 0 else run.offset
+            pos = run.enc_position() if run.latest >= 0 else run.offset     # the encoder's position
+            view = run.position() if run.latest >= 0 else run.offset        # the viewer's (same unless buffered)
             # ffmpeg also exits 0 when a network source simply stops sending.
             # It is the end only when the position says so (last 5 s or 2 %),
             # when no length is known (live), or when a (re)start of a local
@@ -1199,10 +1307,18 @@ class Controller:
                       or (run.latest < 0 and run.offset > 0 and not is_url(self.source)))
             if run.exit_code == 0 and at_end:
                 self.rest_state = "ended"
-                self.offset = 0.0
                 self.duration = run.duration
-                POS.set(self.source, 0.0, run.duration)
-                log(f"session {run.sid}: reached the end")
+                if run.buffered and dur and not self._near_end(view, dur):
+                    # everything is encoded, but the viewer still has the buffer to
+                    # watch: the title is finished only when they get there
+                    self.end_pending = True
+                    self.offset = view
+                    POS.set(self.source, view, dur)
+                    log(f"session {run.sid}: encoder reached the end (viewer at {view:.0f}s)")
+                else:
+                    self.offset = 0.0
+                    POS.set(self.source, 0.0, run.duration)
+                    log(f"session {run.sid}: reached the end")
             else:
                 early = run.exit_code == 0
                 why = (f"the source stopped early, at {pos:.0f}s of {dur:.0f}s" if early
@@ -1212,8 +1328,8 @@ class Controller:
                 if run.latest >= 0 and now - run.started > 10 and len(recent) < 3:
                     # died mid-stream (network source dropped?): pick up where it was
                     self.restarts.append(now)
-                    self.offset = pos
-                    POS.set(self.source, pos, dur)      # exact, not the last periodic save
+                    self.offset = view
+                    POS.set(self.source, view, dur)     # exact, not the last periodic save
                     log(f"session {run.sid}: ffmpeg stopped ({why}); restarting")
                     self._start()
                     return
@@ -1221,8 +1337,8 @@ class Controller:
                 self.error = ("The stream stopped before the end. Try again to continue from where it stopped."
                               if early else why)
                 if run.latest >= 0:
-                    self.offset = pos
-                    POS.set(self.source, pos, dur)      # keep the resume point
+                    self.offset = view
+                    POS.set(self.source, view, dur)     # keep the resume point
                 log(f"session {run.sid}: error: {why}")
         POS.save()
 
@@ -1243,6 +1359,17 @@ class Controller:
             elif run and not run.finished and run.latest >= 0 and now - last_save >= SAVE_EVERY:
                 last_save = now
                 POS.set(self.source, run.position(), run.duration)
+                POS.save()
+            elif run and self.end_pending and now - last_save >= SAVE_EVERY:
+                last_save = now
+                with self.lock:                 # buffered tail: follow the viewer to the end
+                    if run is self.run and self.end_pending:
+                        vp = run.position()
+                        if self._near_end(vp, run.duration):
+                            self.end_pending = False
+                            vp = 0.0
+                        self.offset = vp
+                        POS.set(self.source, vp, run.duration)
                 POS.save()
 
     def mjpeg_for(self, run):
@@ -1537,6 +1664,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/frame.jpg":
             self._frame_jpg(q, cid)
         elif path == "/status.json":
+            if "alive" in q:        # a buffered player fetches nothing while its buffer is full
+                run = CTL.touch(cid, autostart=False)
+                if run and _qint(q, "s") == run.sid:
+                    run.note_client(view=_qfloat(q, "p"))
             self._json(200, CTL.status())
         elif path in ("/play", "/stop") and not self._own_request(q):
             self._json(403, {"error": "This request needs the X-BB-Req: 1 header (or k=TOKEN).",
@@ -1607,7 +1738,7 @@ class Handler(BaseHTTPRequestHandler):
         t = _qfloat(q, "t")
         try:
             key = resolve_source(q["src"][0].strip()) if "src" in q else CTL.source
-            CTL.play(key, t)
+            CTL.play(key, t, buffer=q.get("buf", [""])[0] == "1")
         except SourceError as e:
             return self._json(e.code, e.as_json())
         CTL.touch(cid, autostart=False)
@@ -1641,6 +1772,8 @@ class Handler(BaseHTTPRequestHandler):
         run = CTL.touch(cid)
         if self._stale(q):
             return
+        if run:
+            run.note_client(idx, _qfloat(q, "p"))
         got = run.get_seg(idx, wait=2.0) if run else None
         if run and run.stopped:
             return self._send(409, "stale session", headers=self._state_headers(CTL.run))
@@ -1650,6 +1783,10 @@ class Handler(BaseHTTPRequestHandler):
         data, first, n = got
         headers["X-Seg-Start"] = f"{first / run.fps:.6f}"
         headers["X-Seg-Frames"] = str(n)
+        if "av" in q and run.buffered:
+            # buffered sessions: this segment's audio rides along, after the video bytes
+            headers["X-Seg-Video"] = str(len(data))
+            return self._send(200, data + run.av_audio(first, n), "application/octet-stream", headers)
         self._send(200, data, "video/h264", headers)
 
     def _audio(self, q, cid):
@@ -1788,6 +1925,8 @@ def main():
                          "use 0.0.0.0 to open it to the LAN)")
     ap.add_argument("--bitrate", default="4M", help="video bitrate cap (default 4M)")
     ap.add_argument("--loop", action="store_true", help="loop file sources forever (v2 behaviour)")
+    ap.add_argument("--no-buffer", action="store_true",
+                    help="never run buffer-ahead sessions, even when the player asks (buf=1)")
     ap.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN",
                     help="allow a player page hosted on another origin (exact origin, repeatable)")
     args = ap.parse_args()
@@ -1798,6 +1937,7 @@ def main():
     CFG.fps = args.fps
     CFG.bitrate = args.bitrate
     CFG.loop = args.loop
+    CFG.buffer = not args.no_buffer
     CFG.origins = tuple(o.rstrip("/") for o in args.allow_origin)
     if args.token is not None:
         if not args.token:

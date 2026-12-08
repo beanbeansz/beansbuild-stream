@@ -167,6 +167,11 @@
   var RATE = 22050, BPS = RATE * 2;
   var MAX_LEAD = 0.8;        // never schedule audio further ahead than this
   var REANCHOR = 0.25;       // after an underrun, restart audio this far ahead
+  // Buffer-ahead playback (files and VOD links; the server says "buffered" in its status)
+  var BUF_TARGET = 20;       // seconds of fetched media to hold ahead of the clock
+  var BUF_START = 1.5;       // (re)start playing once this much is in hand
+  var BUF_SCHED = 2.0;       // audio handed to the AudioContext this far ahead
+  var NOBUF = params.get("buf") === "0";               // ?buf=0 keeps the real-time path
   var MAX_DECODED = 8;       // decoded VideoFrames held at once (decoders have small pools)
   // ?av=MS shifts the picture against the sound (positive = picture later), for audio
   // paths whose delay the browser does not report. Remembered on this device.
@@ -236,13 +241,18 @@
   var audioCtx = null, sessGain = null, nextTime = 0, anchors = [];
   var agen = 0, audioAbort = null, audioMode = "stream", audioDelay = 1.5;
   var audioDead = false, audioDeadline = 0, perfAnchor = null, jpegAnchor = null;
+  // buffer-ahead state: aq = fetched PCM not yet scheduled, {t: media seconds, pcm: Uint8Array}
+  var buf = { on: false, blocked: false, aq: [], firstT: 0, fetchedEnd: 0, audioEnd: 0,
+              started: false, waiting: false, done: false, stalls: 0 };
+  window.__bbBuf = buf;        // read by tests and handy in the console
 
   function ensureAudio() {              // call from a tap, so the context may start
     try {
       if (!audioCtx) {
         var AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return false;
-        audioCtx = new AC();
+        try { audioCtx = new AC({ sampleRate: RATE }); }   // no per-buffer resampling
+        catch (e) { audioCtx = new AC(); }
       }
       if (audioCtx.state === "suspended") audioCtx.resume();
       return true;
@@ -253,7 +263,9 @@
     var now = audioCtx.currentTime;
     while (anchors.length > 1 && anchors[1].ctx <= now) anchors.shift();
     var a = anchors[0];
-    return a.media + (now - a.ctx) - (audioCtx.outputLatency || audioCtx.baseLatency || 0) - AV_SHIFT;
+    var m = a.media + (now - a.ctx);
+    if (buf.on) m = Math.min(m, buf.audioEnd);          // buffered: the clock stops where the audio does
+    return m - (audioCtx.outputLatency || audioCtx.baseLatency || 0) - AV_SHIFT;
   }
   function mediaNow() {                 // seconds since the session's time 0, or null
     var a = audioClock();
@@ -464,7 +476,7 @@
     }
     if (!firstFeedAt) firstFeedAt = performance.now();
     // if nothing is consuming (clock not started), keep only the newest ~6 s
-    if (pending.length > fps * 8) {
+    if (!buf.on && pending.length > fps * 8) {
       var cut = pending.length - fps * 6;
       while (cut < pending.length && !pending[cut].key) cut++;
       pending.splice(0, cut);
@@ -502,6 +514,7 @@
   function draw(my) {                    // requestAnimationFrame loop
     if (my !== gen) return;
     if (mode === "h264") {
+      if (buf.on) pumpBufAudio();
       if (audioDead && !perfAnchor && frames.length) perfAnchor = { m: frames[0].timestamp / 1e6, t: performance.now() };
       pumpDecoder();
       var now = mediaNow();
@@ -529,7 +542,7 @@
   function nudgePerfClock(now) {         // only when running without an audio clock
     var newest = pending.length ? pending[pending.length - 1].ts / 1e6 : (frames.length ? frames[frames.length - 1].timestamp / 1e6 : null);
     if (newest === null) return;
-    if (newest - now > 4) perfAnchor = { m: newest - 2, t: performance.now() };           // fell behind the stream
+    if (!buf.on && newest - now > 4) perfAnchor = { m: newest - 2, t: performance.now() };           // fell behind the stream
     else if (now - newest > 1 && frames.length) perfAnchor = { m: frames[0].timestamp / 1e6, t: performance.now() };  // ran ahead of it
   }
 
@@ -561,6 +574,87 @@
         await sleep(state === "idle" ? 500 : 150);
       }
       if (latest - next > backlog) { next = latest; liveJumps++; }       // fell behind: jump to the live edge
+    }
+  }
+
+  // ------------------------------------------------------------ buffer-ahead playback
+  // For sources with a known length the server encodes ahead of the viewer and
+  // /seg?av=1 returns a segment's video followed by the PCM for the same media
+  // time. The player keeps BUF_TARGET seconds fetched, hands audio to the
+  // AudioContext BUF_SCHED ahead, and the picture follows the audio clock as
+  // usual. A stalled network just drains the buffer; nothing is skipped.
+  function bufClock() {                  // media seconds: the clock, or the start before it runs
+    var m = mediaNow();
+    return m === null ? buf.firstT : m;
+  }
+  function bufAhead() { return buf.fetchedEnd - bufClock(); }
+  function bufAudioInit() {
+    agen++; anchors = []; nextTime = 0;
+    if (!ensureAudio()) { audioDead = true; return; }
+    if (sessGain) { try { sessGain.disconnect(); } catch (e) {} }
+    sessGain = audioCtx.createGain(); sessGain.connect(audioCtx.destination);
+  }
+  function pumpBufAudio() {              // from the draw loop and the 4 Hz tick
+    if (!buf.on || !audioCtx || !sessGain || audioDead) return;
+    var now = audioCtx.currentTime;
+    if (nextTime < now + 0.02) {         // nothing scheduled: first start, or the buffer ran dry
+      var have = buf.aq.length ? buf.fetchedEnd - buf.aq[0].t : 0;
+      if (!buf.aq.length || (have < BUF_START && !buf.done)) {
+        if (buf.started && !buf.waiting && !buf.done) { buf.waiting = true; buf.stalls++; }
+        return;                          // wait for a little in hand before (re)starting
+      }
+      buf.waiting = false;
+    }
+    while (buf.aq.length && nextTime - now < BUF_SCHED) {
+      var c = buf.aq.shift(), n = c.pcm.length >> 1;
+      if (!n) continue;
+      if (nextTime < now + 0.02) {
+        nextTime = now + 0.12;
+        anchors.push({ ctx: nextTime, media: c.t });
+        if (anchors.length > 32) anchors.shift();
+      }
+      var ab = audioCtx.createBuffer(1, n, RATE), ch = ab.getChannelData(0);
+      var view = new DataView(c.pcm.buffer, c.pcm.byteOffset, n * 2);
+      for (var i = 0; i < n; i++) ch[i] = view.getInt16(i * 2, true) / 32768;
+      var src = audioCtx.createBufferSource();
+      src.buffer = ab; src.connect(sessGain); src.start(nextTime);
+      nextTime += n / RATE;
+      buf.audioEnd = c.t + n / RATE;
+      buf.started = true;
+    }
+  }
+  async function runBuffered(my, s) {
+    var next = Math.max(0, s.buf_seg || 0), first = true;
+    while (my === gen && buf.on) {
+      if (buf.done || bufAhead() >= BUF_TARGET) { await sleep(200); continue; }
+      var resp;
+      try { resp = await get("/seg", { i: next, s: cur.sid, av: 1, p: Math.max(0, bufClock()).toFixed(2) }, net.signal); }
+      catch (e) { if (my !== gen) return; await sleep(400); continue; }
+      if (my !== gen) return;
+      if (resp.status === 401) { needAuth(); return; }
+      if (sessionMoved(resp, my)) return;
+      var latest = parseInt(resp.headers.get("X-Seg-Latest"), 10);
+      var state = resp.headers.get("X-Stream-State") || "";
+      if (resp.status !== 200) {
+        if (state === "ended" && !isNaN(latest) && next > latest) { buf.done = true; continue; }
+        if (state === "error") { rejoin(my); return; }
+        await sleep(state === "idle" ? 500 : 150);
+        continue;
+      }
+      var body;
+      try { body = new Uint8Array(await resp.arrayBuffer()); } catch (e) { if (my !== gen) return; await sleep(300); continue; }
+      if (my !== gen) return;
+      var start = parseFloat(resp.headers.get("X-Seg-Start"));
+      if (isNaN(start)) start = next;
+      var vlen = parseInt(resp.headers.get("X-Seg-Video"), 10);
+      if (isNaN(vlen) || vlen > body.length) vlen = body.length;
+      var pcm = body.subarray(vlen, vlen + ((body.length - vlen) & ~1));
+      if (first) { buf.firstT = start; first = false; }
+      feedSegment(body.subarray(0, vlen), start, my);
+      if (mode !== "h264") return;       // the decoder refused the stream: playAt() has taken over
+      buf.aq.push({ t: start, pcm: pcm });
+      buf.fetchedEnd = start + (pcm.length / BPS || (parseInt(resp.headers.get("X-Seg-Frames"), 10) || fps) / fps);
+      next++;
     }
   }
 
@@ -605,6 +699,12 @@
   function fallBackToJpeg(why) {
     if (mode !== "h264") return;
     console.warn("falling back to JPEG frames:", why);
+    if (buf.on) {              // JPEG frames need the real-time path: restart the session on it
+      var at = currentPos();
+      baseMode = "jpeg"; buf.blocked = true;
+      playAt(cur.src, cur.seekable ? at : null);
+      return;
+    }
     baseMode = mode = "jpeg";
     closeDecoder(); dropFrames();
     runJpeg(gen);
@@ -625,6 +725,7 @@
     if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
     closeDecoder(); dropFrames();
     anchors = []; perfAnchor = null; jpegAnchor = null; nextTime = 0;
+    buf.aq = []; buf.started = buf.waiting = buf.done = false; buf.fetchedEnd = buf.audioEnd = buf.firstT = 0;
   }
   function startLoops(s) {
     stopLoops();
@@ -637,8 +738,14 @@
     fedChunks = decodedFrames = 0; firstFeedAt = 0; lateFrames = lateSecs = 0; tickN = 0;
     audioDeadline = performance.now() + (audioDelay + 4) * 1000;
     hideMsg();
-    runAudio(my);
-    if (mode === "h264") runH264(my, s).catch(function (e) { if (my === gen) fallBackToJpeg("segment loop failed: " + e.message); });
+    buf.on = !!s.buffered && mode === "h264"; buf.stalls = 0;
+    if (s.buffered && !buf.on) {         // a buffered session, but this browser needs JPEG frames
+      buf.blocked = true; playAt(s.source, s.seekable ? s.position : null); return;
+    }
+    if (buf.on) { bufAudioInit(); runBuffered(my, s).catch(function (e) { if (my === gen) fail("Playback stopped: " + e.message); }); }
+    else runAudio(my);
+    if (buf.on) { /* video and audio both come from runBuffered */ }
+    else if (mode === "h264") runH264(my, s).catch(function (e) { if (my === gen) fallBackToJpeg("segment loop failed: " + e.message); });
     else runJpeg(my);
     requestAnimationFrame(function () { draw(my); });
     tickTimer = setInterval(function () { tick(my); }, 250);
@@ -669,6 +776,7 @@
     hideMsg(); render();
     try {
       var q = { src: src };
+      if (baseMode === "h264" && !NOBUF && !buf.blocked) q.buf = 1;     // ask for buffer-ahead
       if (t !== null && t !== undefined) q.t = Math.max(0, t).toFixed(2);
       var s = await getJSON("/play", q);
       if (seq !== playSeq) return;
@@ -710,6 +818,7 @@
   }
   function seekBy(d) { seekTo((ui.seekTarget !== null ? ui.seekTarget : currentPos()) + d); }
   function finished() {
+    if (buf.on && cur.duration) get("/stop", { t: cur.duration.toFixed(2) }).catch(function () {});   // the viewer got there
     stopLoops();
     ui.playing = false; ui.busy = false; ui.pausedPos = 0;
     render();
@@ -732,22 +841,29 @@
     var lead = audioCtx && anchors.length ? Math.max(0, nextTime - audioCtx.currentTime) : 0;
     $("stats").textContent = (mode === "h264" ? "H.264" : "JPEG") + " · " + drawRate + " fps" +
       (mode === "h264" ? " · q " + frames.length + "+" + pending.length + " · lag " + Math.round(lastLag * 1000) + " ms" : "") +
+      (buf.on ? " · buf " + Math.max(0, bufAhead()).toFixed(0) + " s" + (buf.stalls ? " · stalls " + buf.stalls : "") : "") +
       " · audio " + (audioClock() !== null ? Math.round(lead * 1000) + " ms" + (audioMode === "poll" ? " (poll)" : "") : (audioDead ? "off" : "…")) +
       (liveJumps ? " · jumps " + liveJumps : "");
     // audio never arrived: run on the performance.now clock instead
-    if (!audioDead && !anchors.length && performance.now() > audioDeadline) audioDead = true;
+    if (!buf.on && !audioDead && !anchors.length && performance.now() > audioDeadline) audioDead = true;
     if (!audioDead && audioCtx && audioCtx.state !== "running" && tickN >= 8) audioDead = true;
     // WebCodecs accepted the stream but produces nothing: use JPEG frames
     if (mode === "h264" && fedChunks > fps && !decodedFrames && performance.now() - firstFeedAt > 5000) fallBackToJpeg("decoder produced no frames");
     // video keeps arriving after its audio: ask the server to hold audio back a little more
-    if (mode === "h264" && audioClock() !== null) {
+    if (mode === "h264" && !buf.on && audioClock() !== null) {
       lateSecs = lateFrames > fps / 3 ? lateSecs + 1 : Math.max(0, lateSecs - 1);
       lateFrames = 0;
       if (lateSecs >= 3 && audioDelay < 5) { audioDelay += 0.75; lateSecs = 0; restartAudio(my); }
     }
+    if (buf.on) {
+      pumpBufAudio();
+      var played = audioDead || !audioCtx ? (!pending.length && !frames.length) : audioCtx.currentTime > nextTime + 0.3;
+      if (buf.done && !buf.aq.length && played) { finished(); return; }
+    }
     if (streamEnded && (mode !== "h264" || (!pending.length && !frames.length) || performance.now() - endedAt > 6000)) { finished(); return; }
     if (tickN % 12 === 0) {
-      getJSON("/status.json").then(function (s) {
+      // a buffered player may fetch nothing for a while: say it is still here, and where
+      getJSON("/status.json", buf.on ? { alive: 1, s: cur.sid, p: Math.max(0, bufClock()).toFixed(2) } : undefined).then(function (s) {
         if (my !== gen) return;
         if (s.session !== cur.sid) { rejoin(my); return; }
         if (s.state === "error") { fail(s.error || "The stream stopped with an error."); return; }

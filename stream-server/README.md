@@ -61,6 +61,7 @@ public internet and the server, so keep it long.
 | `--bind 127.0.0.1` | listen address. `0.0.0.0` opens it to the LAN |
 | `--bitrate 4M` | video bitrate cap |
 | `--loop` | loop file sources forever (v2 behaviour) |
+| `--no-buffer` | never run buffer-ahead sessions, even when the player asks |
 | `--allow-origin ORIGIN` | let a player page hosted on another origin call this server |
 
 On the Mac itself: http://127.0.0.1:8377/player
@@ -82,6 +83,25 @@ when the session starts and reported as `fps` in `/status.json`; segment
 start times, the JPEG fallback and the position all divide frame counts by
 it. With videotoolbox, files and VOD links are encoded with `-realtime 0`
 (quality first), live sources with `-realtime 1`.
+
+**Buffer-ahead (files and VOD links).** When the player asks for it
+(`/play?...&buf=1`) and the source has a known length, the session is
+*buffered*: ffmpeg runs without `-re`, as fast as it can encode, and is
+paused (SIGSTOP) once it is 10 segments past the newest segment a client has
+fetched and continued (SIGCONT) when that lead drops to 7. `/seg?i=N&av=1`
+then answers with the segment's video followed by the PCM for exactly the
+same media time (`X-Seg-Video` is the length of the video part), so there is
+no separate audio stream and no audio delay on this path. The player keeps
+20 s fetched ahead of its clock, schedules audio 2 s ahead, and starts or
+restarts once 1.5 s is in hand: a network stall drains the buffer instead of
+freezing the picture, and nothing is skipped afterwards. The viewer's
+position comes from the player (`p=` on `/seg`, and `/status.json?alive=1`
+every 3 s, which also keeps the session alive while the buffer is full). A
+title counts as finished when the viewer, not the encoder, reaches the end.
+Live streams, the test pattern, `--loop`, the JPEG fallback and any player
+that does not send `buf=1` keep the real-time path below. `--no-buffer`
+turns the feature off; `?buf=0` on the player page does the same for one
+device.
 
 **Sessions.** Every (re)start increments the session id. Segment indexes
 restart at 0 with each session, so clients send `s=<session>` and get `409`
@@ -225,7 +245,7 @@ an address, but it cannot add that header.
 | `/api/library` | `{media, items: [{name, src, folder, size, mtime, position, duration, updated}], links: [{name, src, host, position, duration, live, updated}], link_support, now}` |
 | `/api/ytsearch?q=Q` | `{query, results: [{id, url, title, channel, duration, live, thumbnail, position}], cached}`. `duration` is `null` for live results; `position` is the saved resume point |
 | `/thumb?src=S` | JPEG poster for a title (cached in `.thumbs/`) |
-| `/seg?i=N&s=SESSION` | H.264 segment N |
+| `/seg?i=N&s=SESSION` | H.264 segment N. In a buffered session `&av=1` appends that segment's PCM and `&p=SEC` reports the viewer's time |
 | `/audio?s=SESSION&d=DELAY` | PCM stream; add `poll=1&from=BYTE` for polling |
 | `/frame.jpg?t=&after=` | JPEG frame (starts the JPEG pipeline) |
 | `/frames` | multipart JPEG stream, desktop browsers only |
