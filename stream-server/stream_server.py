@@ -16,10 +16,12 @@ Endpoints (all but /login need the token when --token is set):
   /login?k=TOKEN        set the auth cookie, redirect to /player
   /player               the player page (library + full-screen player)
   /status.json          session, state, source, position, duration, viewers ...
-  /play?src=S&t=SEC     restart the session at source S, position SEC. S is a
+  /play?src=S&t=SEC     (needs the X-BB-Req: 1 header, or k=TOKEN in the URL)
+                        restart the session at source S, position SEC. S is a
                         library title, a direct media URL, or a page link
                         (YouTube, Twitch, Vimeo ...) resolved with yt-dlp
-  /stop?t=SEC           pause: stop decoding now and remember the position
+  /stop?t=SEC           (same header rule) pause: stop decoding now and
+                        remember the position
   /api/library          JSON list of the --media folder
   /thumb?src=S          JPEG poster for a library title
   /seg?i=N&s=SESSION    H.264 segment N (long-polls ~2 s for the next one)
@@ -73,6 +75,8 @@ AUDIO_KEEP = 20.0               # seconds of PCM kept for late/polling clients
 SEG_KEEP = 30                   # segments kept on disk
 RESUME_REWIND = 2.0             # resume this much before the saved position
 SAVE_EVERY = 5.0
+END_SLACK = 5.0                 # a clean ffmpeg exit this close to the end (seconds) ...
+END_FRACTION = 0.98             # ... or this far through, means the title is finished
 VIDEO_EXT = {".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".ts", ".m2ts",
              ".mpg", ".mpeg", ".wmv", ".flv", ".3gp", ".ogv"}
 EXPOSED = "X-Session, X-Seg-Latest, X-Seg-Start, X-Seg-Frames, X-Stream-State, X-Audio-T, X-Audio-Next, X-Frame-T"
@@ -172,18 +176,18 @@ _probe_lock = threading.Lock()
 def probe(key):
     """Duration and stream presence via `ffmpeg -i` (no ffprobe needed)."""
     if key is None:
-        return {"duration": None, "audio": True, "video": True}
+        return {"duration": None, "audio": True, "video": True, "fps": None}
     ck = key
     if not is_url(key):
         try:
             st = os.stat(key)
         except OSError:
-            return {"duration": None, "audio": None, "video": None}
+            return {"duration": None, "audio": None, "video": None, "fps": None}
         ck = (key, st.st_mtime_ns, st.st_size)
     with _probe_lock:
         if ck in _probe_cache:
             return _probe_cache[ck]
-    info = {"duration": None, "audio": None, "video": None}
+    info = {"duration": None, "audio": None, "video": None, "fps": None}
     try:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", key],
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20)
@@ -196,9 +200,50 @@ def probe(key):
     if "Stream #" in out:
         info["audio"] = bool(re.search(r"Stream #[^\n]*: Audio:", out))
         info["video"] = bool(re.search(r"Stream #[^\n]*: Video:", out))
+        v = re.search(r"Stream #[^\n]*: Video:[^\n]*", out)     # first video stream = the one mapped
+        m = v and (re.search(r"([\d.]+)k? fps", v.group(0)) or re.search(r"([\d.]+)k? tbr", v.group(0)))
+        if m:
+            try:
+                info["fps"] = float(m.group(1)) * (1000 if m.group(0).split()[0].endswith("k") else 1)
+            except ValueError:
+                pass
     with _probe_lock:
         _probe_cache[ck] = info
     return info
+
+
+MAX_FPS = 30
+
+
+def output_fps(src_fps):
+    """Output frame rate for a source rate: the source's own rate as a whole
+    number, at most 30. Faster sources are halved (60 -> 30, 50 -> 25) so the
+    frames that remain are evenly spaced. Unknown or odd rates use --fps."""
+    try:
+        f = float(src_fps)
+    except (TypeError, ValueError):
+        return CFG.fps
+    if not 5 <= f <= 240:
+        return CFG.fps
+    while f > MAX_FPS + 0.5:
+        f = f / 2 if f <= 2 * MAX_FPS + 1 else MAX_FPS
+    return max(1, min(MAX_FPS, int(round(f))))
+
+
+def session_fps(key):
+    """Frame rate for a new session, from what is already known about the
+    source. Never resolves a link and never probes a URL: it runs with the
+    controller lock held. Controller.play() has looked both up beforehand."""
+    if key is None:
+        return CFG.fps              # the test pattern stays at --fps
+    if is_url(key):
+        ent = _links.get(key)
+        if ent:
+            return output_fps(ent.get("fps"))
+        with _probe_lock:
+            info = _probe_cache.get(key)
+        return output_fps(info.get("fps") if info else None)
+    return output_fps(probe(key).get("fps"))
 
 
 def cached_duration(path):
@@ -353,7 +398,7 @@ def _run_ytdlp(url):
     return {"kind": "link", "title": (info.get("title") or "").strip() or None,
             "duration": float(dur) if dur and not live else None, "live": live,
             "audio": has_audio, "inputs": inputs, "site": info.get("extractor_key"),
-            "height": video.get("height"), "resolved_at": time.time()}
+            "height": video.get("height"), "fps": video.get("fps"), "resolved_at": time.time()}
 
 
 def resolve_link(url, force=False):
@@ -365,7 +410,8 @@ def resolve_link(url, force=False):
         ent = _run_ytdlp(url)
         _links[url] = ent
         log(f"link resolved: {ent['site']} {ent['title']!r} "
-            f"{'live' if ent['live'] else ent['duration']} {ent['height']}p inputs={len(ent['inputs'])}")
+            f"{'live' if ent['live'] else ent['duration']} {ent['height']}p {ent.get('fps')} fps "
+            f"inputs={len(ent['inputs'])}")
         return ent
 
 
@@ -553,8 +599,8 @@ def detect_encoder():
     return "libx264"
 
 
-def build_cmd(source, offset, segdir, encoder, with_audio, plan=None):
-    fps = CFG.fps
+def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, fps=None, live=False):
+    fps = fps or CFG.fps
     cmd = ["ffmpeg", "-v", "error", "-nostdin"]
     amap = "0:a:0"
     if plan and plan["kind"] == "link":
@@ -591,7 +637,8 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None):
           f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p")
     cmd += ["-map", "0:v:0", "-vf", vf]
     if encoder == "h264_videotoolbox":
-        cmd += ["-c:v", "h264_videotoolbox", "-realtime", "1", "-allow_sw", "1",
+        # live: keep up with the source. Files and VOD links: quality first.
+        cmd += ["-c:v", "h264_videotoolbox", "-realtime", "1" if live else "0", "-allow_sw", "1",
                 "-profile:v", "main", "-bf", "0", "-b:v", CFG.bitrate]
     else:
         m = re.match(r"^(\d+(?:\.\d+)?)([kKmM]?)$", CFG.bitrate)
@@ -618,6 +665,8 @@ class Run:
         self.sid = sid
         self.source = source
         self.offset = offset
+        self.fps = session_fps(source)  # fixed for the whole session: every time
+                                        # derived from a frame count divides by it
         self.cond = threading.Condition()
         self.segdir = tempfile.mkdtemp(prefix="bbseg_")
         self.segs = {}              # index -> (path, first_frame, nframes)
@@ -700,7 +749,9 @@ class Run:
                 break
             self.encoder, self.has_audio = encoder, with_audio
             errlog = os.path.join(self.segdir, "ffmpeg.log")
-            cmd = build_cmd(self.source, self.offset, self.segdir, encoder, with_audio, plan)
+            live = self.live or (is_url(self.source) and not self.duration) or self.source is None
+            cmd = build_cmd(self.source, self.offset, self.segdir, encoder, with_audio, plan,
+                            fps=self.fps, live=live)
             try:
                 with open(errlog, "wb") as ef:
                     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=ef,
@@ -880,7 +931,7 @@ class Run:
 
     # -- clock
     def elapsed(self):
-        return max(self.atotal / BPS, self.frames / CFG.fps)
+        return max(self.atotal / BPS, self.frames / self.fps)
 
     def position(self):
         p = self.offset + self.elapsed()
@@ -897,14 +948,15 @@ class Mjpeg:
     def __init__(self, run):
         self.run = run
         self.cond = threading.Condition()
-        self.frames = deque(maxlen=CFG.fps * 6)     # (ts_seconds, jpeg)
+        self.fps = run.fps
+        self.frames = deque(maxlen=self.fps * 6)    # (ts_seconds, jpeg)
         self.ledger = deque()                        # (first_frame, nframes) per fed segment
         self.last_req = time.time()
         self.dead = False
         self.proc = subprocess.Popen(
             ["ffmpeg", "-v", "error", "-nostdin", "-probesize", "32768", "-analyzeduration", "0",
-             "-flags", "low_delay", "-threads", "1", "-f", "h264", "-framerate", str(CFG.fps),
-             "-i", "pipe:0", "-r", str(CFG.fps), "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5",
+             "-flags", "low_delay", "-threads", "1", "-f", "h264", "-framerate", str(self.fps),
+             "-i", "pipe:0", "-r", str(self.fps), "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5",
              "-threads", "1", "pipe:1"],     # single-threaded: no frame-delay, no reordering
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         threading.Thread(target=self._feed, daemon=True).start()
@@ -968,7 +1020,7 @@ class Mjpeg:
                     while left <= 0 and self.ledger:
                         cur, left = self.ledger.popleft()
                     with self.cond:
-                        self.frames.append((cur / CFG.fps, jpeg))
+                        self.frames.append((cur / self.fps, jpeg))
                         self.cond.notify_all()
                     cur += 1
                     left -= 1
@@ -1005,6 +1057,7 @@ class Controller:
         self.last_activity = 0.0
         self.hold_until = 0.0
         self.clients = {}
+        self.fps = CFG.fps          # frame rate of the latest session
         self.restarts = deque(maxlen=4)
 
     # -- state
@@ -1049,7 +1102,7 @@ class Controller:
                 "seekable": bool(dur) and self.source is not None and not self.is_live(),
                 "live": self.is_live(),
                 "loop": bool(CFG.loop and self.source is not None and not is_url(self.source)),
-                "fps": CFG.fps, "width": WIDTH, "height": HEIGHT,
+                "fps": run.fps if run else self.fps, "width": WIDTH, "height": HEIGHT,
                 "seg_latest": run.latest if run else -1,
                 "audio_rate": AUDIO_RATE, "audio_delay": AUDIO_DELAY,
                 "has_audio": run.has_audio if run else None,
@@ -1068,7 +1121,8 @@ class Controller:
         self.rest_state = "idle"
         self.last_activity = time.time()
         self.run = Run(self.sid, self.source, self.offset)
-        log(f"session {self.sid}: start {public_src(self.source)!r} at {self.offset:.1f}s")
+        self.fps = self.run.fps
+        log(f"session {self.sid}: start {public_src(self.source)!r} at {self.offset:.1f}s, {self.fps} fps")
 
     def play(self, key, t):
         # local files probe in milliseconds (and are cached): know the duration
@@ -1081,7 +1135,9 @@ class Controller:
             if plan["live"]:
                 t = 0.0
         else:
-            duration = probe(key)["duration"] if key is not None and not is_url(key) else None
+            # direct URLs are probed here as well: the session's frame rate is
+            # fixed when it starts, so it has to be known by then
+            duration = probe(key)["duration"] if key is not None else None
         with self.lock:
             self._remember()
             if t is None:
@@ -1133,27 +1189,40 @@ class Controller:
         with self.lock:
             if run is not self.run or run.stopped:
                 return
-            if run.exit_code == 0:
+            dur = run.duration
+            pos = run.position() if run.latest >= 0 else run.offset
+            # ffmpeg also exits 0 when a network source simply stops sending.
+            # It is the end only when the position says so (last 5 s or 2 %),
+            # when no length is known (live), or when a (re)start of a local
+            # file past the real end of its data produced nothing at all.
+            at_end = (not dur or pos >= dur - END_SLACK or pos >= dur * END_FRACTION
+                      or (run.latest < 0 and run.offset > 0 and not is_url(self.source)))
+            if run.exit_code == 0 and at_end:
                 self.rest_state = "ended"
                 self.offset = 0.0
                 self.duration = run.duration
                 POS.set(self.source, 0.0, run.duration)
                 log(f"session {run.sid}: reached the end")
             else:
+                early = run.exit_code == 0
+                why = (f"the source stopped early, at {pos:.0f}s of {dur:.0f}s" if early
+                       else run.error or f"ffmpeg exited with code {run.exit_code}")
                 now = time.time()
                 recent = [x for x in self.restarts if now - x < 60]
                 if run.latest >= 0 and now - run.started > 10 and len(recent) < 3:
                     # died mid-stream (network source dropped?): pick up where it was
                     self.restarts.append(now)
-                    self.offset = run.position()
-                    log(f"session {run.sid}: ffmpeg died ({run.error}); restarting")
+                    self.offset = pos
+                    log(f"session {run.sid}: ffmpeg stopped ({why}); restarting")
                     self._start()
                     return
                 self.rest_state = "error"
-                self.error = run.error or f"ffmpeg exited with code {run.exit_code}"
+                self.error = ("The stream stopped before the end. Try again to continue from where it stopped."
+                              if early else why)
                 if run.latest >= 0:
-                    self.offset = run.position()
-                log(f"session {run.sid}: error: {self.error}")
+                    self.offset = pos
+                    POS.set(self.source, pos, dur)      # keep the resume point
+                log(f"session {run.sid}: error: {why}")
         POS.save()
 
     def housekeeping(self):
@@ -1353,6 +1422,18 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout, TimeoutError):
             self.close_connection = True
 
+    def do_OPTIONS(self):
+        """CORS preflight for the X-BB-Req header, from --allow-origin origins only."""
+        headers = {}
+        origin = self.headers.get("Origin")
+        if origin and origin in CFG.origins:
+            headers = {"Access-Control-Allow-Methods": "GET", "Access-Control-Allow-Headers": "X-BB-Req",
+                       "Access-Control-Max-Age": "600"}
+        try:
+            self._send(204, headers=headers)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout, TimeoutError):
+            self.close_connection = True
+
     # -- helpers
     def _send(self, code, body=b"", ctype="text/plain; charset=utf-8", headers=None, cache="no-store"):
         """Every response carries Content-Length, so errors never break keep-alive."""
@@ -1385,18 +1466,40 @@ class Handler(BaseHTTPRequestHandler):
         return "text/html" in (self.headers.get("Accept") or "")
 
     def _authed(self, q):
+        """True, False, or None when throttled. While throttled nothing is
+        compared at all, so a guess learns nothing (same rule as /login). A
+        wrong cookie counts as a failed attempt too: the cookie is derived
+        from the token, so it would otherwise be a way to guess unthrottled."""
         if not CFG.token:
             return True
+        if _auth_throttled():
+            return None
+        tried = False
         for part in (self.headers.get("Cookie") or "").split(";"):
             name, _, val = part.strip().partition("=")
-            if name == "bb_auth" and hmac.compare_digest(val.encode(), CFG.cookie.encode()):
-                return True
+            if name == "bb_auth":
+                if hmac.compare_digest(val.encode(), CFG.cookie.encode()):
+                    return True
+                tried = True
         k = q.get("k", [None])[0]
         if k is not None:
             if hmac.compare_digest(k.encode(), CFG.token.encode()):
                 return True
+            tried = True
+        if tried:
             _auth_failed()
         return False
+
+    def _own_request(self, q):
+        """/play and /stop change state, and a cookie alone is sent on any
+        cross-site navigation. They also need proof the request was built on
+        purpose: the X-BB-Req header (a page on another site cannot add a
+        header without a CORS preflight, which only --allow-origin origins
+        pass) or the token itself in the URL."""
+        if self.headers.get("X-BB-Req") == "1":
+            return True
+        k = q.get("k", [None])[0]
+        return bool(CFG.token and k is not None and hmac.compare_digest(k.encode(), CFG.token.encode()))
 
     def _state_headers(self, run):
         return {"X-Session": str(CTL.sid), "X-Seg-Latest": str(run.latest if run else -1),
@@ -1417,9 +1520,10 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(parsed.query)
         if path == "/login":
             return self._login(q)
-        if not self._authed(q):
-            if _auth_throttled():
-                return self._send(429, "too many attempts, wait a minute")
+        ok = self._authed(q)
+        if ok is None:
+            return self._send(429, "too many attempts, wait a minute")
+        if not ok:
             if self._wants_html():
                 return self._send(401, LOGIN_PAGE.replace("__MSG__", "Enter the access token to continue."),
                                   "text/html; charset=utf-8")
@@ -1433,6 +1537,9 @@ class Handler(BaseHTTPRequestHandler):
             self._frame_jpg(q, cid)
         elif path == "/status.json":
             self._json(200, CTL.status())
+        elif path in ("/play", "/stop") and not self._own_request(q):
+            self._json(403, {"error": "This request needs the X-BB-Req: 1 header (or k=TOKEN).",
+                             "code": "need_header"})
         elif path == "/play":
             self._play(q, cid)
         elif path == "/stop":
@@ -1540,7 +1647,7 @@ class Handler(BaseHTTPRequestHandler):
         if got is None:
             return self._send(404, "no such segment (yet)", headers=headers)
         data, first, n = got
-        headers["X-Seg-Start"] = f"{first / CFG.fps:.6f}"
+        headers["X-Seg-Start"] = f"{first / run.fps:.6f}"
         headers["X-Seg-Frames"] = str(n)
         self._send(200, data, "video/h264", headers)
 
@@ -1650,7 +1757,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                                  + str(len(frame[1])).encode() + b"\r\n\r\n" + frame[1] + b"\r\n")
                 self.wfile.flush()
-            time.sleep(0.5 / CFG.fps)
+            time.sleep(0.5 / run.fps)
 
 
 class Server(ThreadingHTTPServer):
@@ -1669,7 +1776,9 @@ def main():
     ap.add_argument("source", nargs="?", default=None,
                     help="video file path or URL to start with (default: generated test pattern)")
     ap.add_argument("--port", type=int, default=8377)
-    ap.add_argument("--fps", type=int, default=24)
+    ap.add_argument("--fps", type=int, default=24,
+                    help="frame rate of the test pattern, and of sources whose own rate is unknown "
+                         "(default 24). Files and links play at their own rate, at most 30")
     ap.add_argument("--token", default=None,
                     help="shared access token; /login?k=TOKEN sets the cookie. Omit for no auth.")
     ap.add_argument("--media", default=None, metavar="DIR", help="folder of video files shown in the library")

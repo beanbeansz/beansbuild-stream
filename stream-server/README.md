@@ -55,7 +55,7 @@ public internet and the server, so keep it long.
 | --- | --- |
 | `SOURCE` | file path or http(s) URL to start with; omitted = built-in test pattern (counter picture, tone that beeps once a second) |
 | `--port 8377` | listen port |
-| `--fps 24` | output frame rate |
+| `--fps 24` | frame rate of the test pattern, and of sources whose own rate cannot be read. Files and links play at their own rate, at most 30 |
 | `--token T` | shared access token. Without it there is no auth at all |
 | `--media DIR` | folder of video files shown as tiles (sub-folders included) |
 | `--bind 127.0.0.1` | listen address. `0.0.0.0` opens it to the LAN |
@@ -74,6 +74,14 @@ start; access unit delimiters from the `h264_metadata` filter; 1 s GOP;
 SPS/PPS in every segment) and `s16le` 22050 Hz mono PCM
 (`aresample=async=1:first_pts=0`). Both start at media time 0, so a PCM byte
 offset and a video frame number are on the same clock.
+
+**Frame rate.** A session plays at the source's own frame rate, rounded to
+a whole number and capped at 30; faster sources are halved (60 becomes 30,
+50 becomes 25) so the remaining frames are evenly spaced. The rate is fixed
+when the session starts and reported as `fps` in `/status.json`; segment
+start times, the JPEG fallback and the position all divide frame counts by
+it. With videotoolbox, files and VOD links are encoded with `-realtime 0`
+(quality first), live sources with `-realtime 1`.
 
 **Sessions.** Every (re)start increments the session id. Segment indexes
 restart at 0 with each session, so clients send `s=<session>` and get `409`
@@ -108,7 +116,10 @@ the last request. A returning viewer resumes where it stopped.
 **Position.** Position = start offset + elapsed media time. It is written
 to `positions.json` next to the script every 5 s, on pause and on stop.
 `/play` without `t` resumes 2 s before the saved position. Reaching the end
-resets it to 0.
+resets it to 0. "The end" means ffmpeg exited cleanly within the last 5 s
+or 2 % of the known length; a source that stops earlier (a dropped network
+stream also exits cleanly) is restarted where it stopped, or reported as an
+error, and keeps its resume point.
 
 ## Page links (yt-dlp)
 
@@ -195,6 +206,14 @@ reads "Results" and returns to the same results, query and scroll position.
 ## Endpoints
 
 All need the cookie (or `?k=<token>`) when `--token` is set; otherwise `401`.
+After 30 failed attempts in a minute every request gets `429` until the
+minute has passed, valid cookies included: nothing is compared while
+throttled.
+
+`/play` and `/stop` change what is playing, so they also need the header
+`X-BB-Req: 1` (the player sends it) or the token in the URL; without either
+they answer `403`. A link on another site can make a logged-in browser open
+an address, but it cannot add that header.
 
 | Endpoint | Purpose |
 | --- | --- |

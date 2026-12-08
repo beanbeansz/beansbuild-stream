@@ -189,6 +189,8 @@
     q = q || {}; q.c = CID;
     var o = { cache: "no-store", credentials: SAME ? "same-origin" : "include" };
     if (signal) o.signal = signal;
+    // the two calls that change what plays must prove they were made on purpose
+    if (path === "/play" || path === "/stop") o.headers = { "X-BB-Req": "1" };
     return fetch(rawUrl(path, q), o);
   }
   async function getJSON(path, q) {
