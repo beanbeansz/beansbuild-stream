@@ -420,7 +420,8 @@ def _run_ytdlp(url):
     return {"kind": "link", "title": (info.get("title") or "").strip() or None,
             "duration": float(dur) if dur and not live else None, "live": live,
             "audio": has_audio, "inputs": inputs, "site": info.get("extractor_key"),
-            "height": video.get("height"), "fps": video.get("fps"), "resolved_at": time.time()}
+            "height": video.get("height"), "fps": video.get("fps"), "resolved_at": time.time(),
+            "thumb": info.get("thumbnail") if is_url(info.get("thumbnail")) else None}   # poster for the tile
 
 
 def resolve_link(url, force=False):
@@ -584,6 +585,8 @@ class Positions:
             if link and link.get("title"):
                 e["title"] = link["title"]
                 e["live"] = bool(link.get("live"))
+            if link and link.get("thumb"):
+                e["thumb"] = link["thumb"]
             e["position"] = round(max(0.0, float(position)), 2)
             if duration:
                 e["duration"] = round(float(duration), 2)
@@ -1434,7 +1437,7 @@ def list_library():
             _probe_in_background(missing)
     links = [{"name": v.get("title") or title_of(k), "src": k, "position": v.get("position", 0.0),
               "duration": v.get("duration"), "live": bool(v.get("live")), "updated": v.get("updated", 0),
-              "host": urlparse(k).hostname or ""} for k, v in POS.links()]
+              "host": urlparse(k).hostname or "", "thumb": v.get("thumb")} for k, v in POS.links()]
     return {"media": bool(CFG.media), "items": items, "links": links,
             "link_support": bool(CFG.ytdlp), "now": CTL.status()}
 

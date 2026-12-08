@@ -242,7 +242,7 @@ an address, but it cannot add that header.
 | `/status.json` | `session`, `state` (`idle` `starting` `playing` `ended` `error`), `decoding`, `viewers`, `source`, `title`, `position`, `offset`, `duration`, `seekable`, `live`, `seg_latest`, `fps`, `encoder`, `has_audio`, `mjpeg`, `error` |
 | `/play?src=S&t=SEC` | restart the session at source S and position SEC (input-side `-ss`). `src`: a title path relative to `--media`, a direct media URL, a page link (see Page links), or `test`. No `src` = current source; no `t` = saved position |
 | `/stop?t=SEC` | pause: stop decoding now, remember SEC |
-| `/api/library` | `{media, items: [{name, src, folder, size, mtime, position, duration, updated}], links: [{name, src, host, position, duration, live, updated}], link_support, now}` |
+| `/api/library` | `{media, items: [{name, src, folder, size, mtime, position, duration, updated}], links: [{name, src, host, position, duration, live, updated, thumb}], link_support, now}` |
 | `/api/ytsearch?q=Q` | `{query, results: [{id, url, title, channel, duration, live, thumbnail, position}], cached}`. `duration` is `null` for live results; `position` is the saved resume point |
 | `/thumb?src=S` | JPEG poster for a title (cached in `.thumbs/`) |
 | `/seg?i=N&s=SESSION` | H.264 segment N. In a buffered session `&av=1` appends that segment's PCM and `&p=SEC` reports the viewer's time |
@@ -274,6 +274,19 @@ holder supplies, including addresses on the Mac's own network.
 - v3 on Linux with libx264 and desktop Chromium: 24 fps drawn, frames within
   ~15 ms of the audio clock, audio lead ~0.3 s, picture and sound about 2 s
   behind the encoder, about 3 s from tap to picture after a seek.
+
+## Library tools
+
+Above the library grid: a **filter** box (matches title and folder), a
+**sort** toggle (Name, or Recently played: played titles newest first, then
+the rest by file date) and an **Autoplay next** toggle (off by default).
+In Name order titles are grouped under a header per folder and sorted
+naturally ("Episode 2" before "Episode 10"); Recently played is one flat
+list. With Autoplay next on, a library title that finishes shows "Finished.
+Next: ..." for 6 s (Play now / Cancel) and then starts the next title in the
+order currently on screen, from its beginning. Sort and autoplay are
+remembered on the device. Recent links show the poster yt-dlp reports for
+the page; library titles keep the `/thumb` frame poster.
 
 ## Known limits
 

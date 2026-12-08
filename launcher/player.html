@@ -50,6 +50,13 @@
   #ytGrid { margin-top: 26px; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
   #ytGrid .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0; margin-bottom: 4px; }
   .thumb .corner { position: absolute; right: 10px; bottom: 12px; background: rgba(0,0,0,.82); color: #fff; font-size: 15px; font-weight: 600; padding: 3px 8px; border-radius: 7px; font-variant-numeric: tabular-nums; }
+  /* ---- library tools: filter, sort, autoplay, folder headers ---- */
+  #libTools { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+  #libTools input { flex: 1; min-width: 220px; max-width: 520px; height: 60px; font: inherit; font-size: 18px; padding: 0 18px; border-radius: 14px; border: 1px solid #3f3f46; background: #121214; color: #fff; }
+  #libTools .pill.on { background: #e11d48; border-color: #e11d48; color: #fff; }
+  .grid .grp { grid-column: 1 / -1; font-size: 19px; font-weight: 600; color: #d4d4d8; margin: 10px 0 -4px; padding-bottom: 6px; border-bottom: 1px solid #27272a; }
+  .grid .grp:first-child { margin-top: 0; }
+  #libNone { color: #a1a1aa; font-size: 18px; }
   #libFoot { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
 
   /* ---- player ---- */
@@ -100,7 +107,15 @@
   </div>
   <div id="nowWrap" class="hidden"><h2 id="nowHead">Now playing</h2><div class="grid" id="nowGrid"></div></div>
   <div id="contWrap" class="hidden"><h2>Continue watching</h2><div class="grid" id="contGrid"></div></div>
-  <div id="allWrap" class="hidden"><h2>Library</h2><div class="grid" id="allGrid"></div></div>
+  <div id="allWrap" class="hidden"><h2>Library</h2>
+    <div id="libTools">
+      <input id="libSearch" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Filter titles" aria-label="Filter titles">
+      <button class="pill" id="libSort"></button>
+      <button class="pill" id="autoNext"></button>
+    </div>
+    <div class="grid" id="allGrid"></div>
+    <div id="libNone" class="hidden">No titles match.</div>
+  </div>
   <div id="empty" class="hidden"></div>
   <h2>Paste a link</h2>
   <form id="urlForm" autocomplete="off">
@@ -718,6 +733,7 @@
     $("title").textContent = cur.title;
   }
   function stopLoops() {                 // after this no old loop, callback or frame survives
+    clearNext();
     gen++; agen++;
     if (net) { try { net.abort(); } catch (e) {} net = null; }
     if (audioAbort) { try { audioAbort.abort(); } catch (e) {} audioAbort = null; }
@@ -823,6 +839,8 @@
     ui.playing = false; ui.busy = false; ui.pausedPos = 0;
     render();
     showMsg("Finished", [["Play again", function () { ensureAudio(); playAt(cur.src, 0); }], [backName(), toLibrary]]);
+    var nx = upNext();
+    if (nx) offerNext(nx);               // autoplay next (library tools)
   }
   function fail(text) {
     var p = currentPos();
@@ -1039,7 +1057,7 @@
   function renderLibrary(lib) {
     var now = lib.now || {}, items = lib.items || [];
     var nowGrid = $("nowGrid"), contGrid = $("contGrid"), allGrid = $("allGrid");
-    nowGrid.innerHTML = contGrid.innerHTML = allGrid.innerHTML = "";
+    nowGrid.innerHTML = contGrid.innerHTML = "";
     var showNow = now.decoding || (!items.length && now.source);
     if (showNow) {
       $("nowHead").textContent = now.decoding ? "Now playing" : "Ready to play";
@@ -1060,13 +1078,14 @@
     var cont = items.filter(function (i) { return i.position > 5; }).sort(function (a, b) { return b.updated - a.updated; }).slice(0, 6);
     cont.forEach(function (i) { contGrid.appendChild(itemTile(i)); });
     $("contWrap").classList.toggle("hidden", !cont.length);
-    items.forEach(function (i) { allGrid.appendChild(itemTile(i)); });
+    libItems = items; drawAll();
     $("allWrap").classList.toggle("hidden", !items.length);
     var linksGrid = $("linksGrid"), links = lib.links || [];
     linksGrid.innerHTML = "";
     links.forEach(function (l) {
       var meta = l.live ? "Live" : (l.position > 5 ? "Resume " + fmt(l.position) + (l.duration ? " / " + fmt(l.duration) : "") : (l.duration ? fmt(l.duration) : ""));
       linksGrid.appendChild(tile({ name: l.name, badge: l.live ? "Live" : "", meta: (meta ? meta + " · " : "") + l.host,
+                                   img: l.thumb || null,
                                    position: l.position, duration: l.duration,
                                    onTap: function () { open(l.src, l.name, null); } }));
     });
@@ -1079,6 +1098,65 @@
     } else empty.classList.add("hidden");
     $("libStatus").textContent = items.length ? items.length + (items.length === 1 ? " title" : " titles") : "";
   }
+  // ---- library tools: filter, sort, folder groups, autoplay next ----
+  // libItems is the server's list; libOrder is what is on screen, in order,
+  // and is also the order "autoplay next" walks.
+  var libItems = [], libOrder = [], nextTimer = null;
+  var libSort = "name", autoNextOn = false;
+  try { libSort = localStorage.getItem("bb_sort") === "recent" ? "recent" : "name"; autoNextOn = localStorage.getItem("bb_autonext") === "1"; } catch (e) {}
+  function drawTools() {
+    $("libSort").textContent = "Sort: " + (libSort === "recent" ? "Recently played" : "Name");
+    $("autoNext").textContent = "Autoplay next: " + (autoNextOn ? "On" : "Off");
+    $("autoNext").classList.toggle("on", autoNextOn);
+  }
+  function drawAll() {
+    var grid = $("allGrid"), q = $("libSearch").value.trim().toLowerCase();
+    var cmp = function (a, b) { return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }); };
+    var list = libItems.filter(function (i) { return !q || (i.name + " " + (i.folder || "")).toLowerCase().indexOf(q) >= 0; });
+    if (libSort === "recent") {          // played ones newest first, then the rest by file date
+      list.sort(function (a, b) { return (b.updated || 0) - (a.updated || 0) || (b.mtime || 0) - (a.mtime || 0) || cmp(a.name, b.name); });
+    } else {                             // by folder, then name ("Episode 2" before "Episode 10")
+      list.sort(function (a, b) { return cmp(a.folder || "", b.folder || "") || cmp(a.name, b.name); });
+    }
+    grid.innerHTML = "";
+    var grouped = libSort === "name" && list.some(function (i) { return i.folder; }), last = null;
+    list.forEach(function (i) {
+      if (grouped && (i.folder || "") !== last) {
+        last = i.folder || "";
+        if (last) { var h = document.createElement("div"); h.className = "grp"; h.textContent = last; grid.appendChild(h); }
+      }
+      grid.appendChild(itemTile(i));
+    });
+    libOrder = list;
+    $("libNone").classList.toggle("hidden", !!list.length || !libItems.length);
+  }
+  function clearNext() { if (nextTimer) { clearTimeout(nextTimer); nextTimer = null; } }
+  function upNext() {                    // the library title after the one that just finished
+    if (!autoNextOn) return null;
+    for (var i = 0; i < libOrder.length; i++) if (libOrder[i].src === cur.src) return libOrder[i + 1] || null;
+    return null;
+  }
+  function offerNext(nx) {               // called by finished(): start it after a short notice
+    var go = function () { clearNext(); open(nx.src, nx.name, 0); };
+    showMsg("Finished. Next: " + nx.name, [["Play now", go], ["Cancel", function () {
+      clearNext();
+      showMsg("Finished", [["Play again", function () { ensureAudio(); playAt(cur.src, 0); }], [backName(), toLibrary]]);
+    }]]);
+    nextTimer = setTimeout(go, 6000);
+  }
+  $("libSearch").addEventListener("input", drawAll);
+  $("libSort").addEventListener("click", function () {
+    libSort = libSort === "name" ? "recent" : "name";
+    try { localStorage.setItem("bb_sort", libSort); } catch (e) {}
+    drawTools(); drawAll();
+  });
+  $("autoNext").addEventListener("click", function () {
+    autoNextOn = !autoNextOn;
+    try { localStorage.setItem("bb_autonext", autoNextOn ? "1" : "0"); } catch (e) {}
+    drawTools();
+  });
+  drawTools();
+
   var libTimer = null;
   async function loadLibrary() {
     if (libTimer) { clearTimeout(libTimer); libTimer = null; }
