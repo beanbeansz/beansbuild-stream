@@ -1213,6 +1213,7 @@ class Controller:
                     # died mid-stream (network source dropped?): pick up where it was
                     self.restarts.append(now)
                     self.offset = pos
+                    POS.set(self.source, pos, dur)      # exact, not the last periodic save
                     log(f"session {run.sid}: ffmpeg stopped ({why}); restarting")
                     self._start()
                     return
