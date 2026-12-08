@@ -79,11 +79,15 @@ SAVE_EVERY = 5.0
 ENC_AHEAD = 10                  # hold the encoder this many segments past the newest one fetched
 ENC_RESUME = 7                  # ... and let it run again below this
 BUF_SEG_KEEP = 90               # segments kept on disk for a buffered session
+# Renditions (when the player asks with rends=...): height -> (width, height, bitrate x --bitrate).
+# 720 is the primary one: its files are seg%06d.264 and everything else is measured on it.
+RENDS = {480: (854, 480, 0.4), 720: (1280, 720, 1.0), 1080: (1920, 1080, 2.0)}
+PRIMARY = 720
 END_SLACK = 5.0                 # a clean ffmpeg exit this close to the end (seconds) ...
 END_FRACTION = 0.98             # ... or this far through, means the title is finished
 VIDEO_EXT = {".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".ts", ".m2ts",
              ".mpg", ".mpeg", ".wmv", ".flv", ".3gp", ".ogv"}
-EXPOSED = "X-Session, X-Seg-Latest, X-Seg-Start, X-Seg-Frames, X-Seg-Video, X-Stream-State, X-Audio-T, X-Audio-Next, X-Frame-T"
+EXPOSED = "X-Session, X-Seg-Latest, X-Seg-Start, X-Seg-Frames, X-Seg-Video, X-Seg-Rend, X-Stream-State, X-Audio-T, X-Audio-Next, X-Frame-T"
 
 
 class Config:
@@ -206,6 +210,9 @@ def probe(key):
         info["audio"] = bool(re.search(r"Stream #[^\n]*: Audio:", out))
         info["video"] = bool(re.search(r"Stream #[^\n]*: Video:", out))
         v = re.search(r"Stream #[^\n]*: Video:[^\n]*", out)     # first video stream = the one mapped
+        hm = v and re.search(r"[ ,](\d{2,5})x(\d{2,5})[ ,\[]", v.group(0))
+        if hm:
+            info["height"] = int(hm.group(2))
         m = v and (re.search(r"([\d.]+)k? fps", v.group(0)) or re.search(r"([\d.]+)k? tbr", v.group(0)))
         if m:
             try:
@@ -249,6 +256,36 @@ def session_fps(key):
             info = _probe_cache.get(key)
         return output_fps(info.get("fps") if info else None)
     return output_fps(probe(key).get("fps"))
+
+
+def session_rends(key, want):
+    """Renditions a new session encodes: those the player asked for that make
+    sense for the source. 720 is always there; 1080 only when the source is
+    known to be about that tall (never upscaled). Uses cached facts only."""
+    want = {h for h in (want or ()) if h in RENDS}
+    if len(want | {PRIMARY}) < 2:
+        return [PRIMARY]
+    if key is None:
+        src_h = HEIGHT
+    elif is_url(key):
+        ent = _links.get(key)
+        with _probe_lock:
+            info = _probe_cache.get(key)
+        src_h = (ent or {}).get("height") or (info or {}).get("height")
+    else:
+        src_h = probe(key).get("height")
+    if not src_h or src_h < 900:
+        want.discard(1080)
+    return sorted(want | {PRIMARY})
+
+
+def scale_rate(rate, k):
+    m = re.match(r"^(\d+(?:\.\d+)?)([kKmM]?)$", rate)
+    return f"{float(m.group(1)) * k:g}{m.group(2)}" if m else rate
+
+
+def rend_path(segdir, h, idx):
+    return os.path.join(segdir, "seg%06d.264" % idx if h == PRIMARY else "r%d_%06d.264" % (h, idx))
 
 
 def session_buffered(key):
@@ -624,7 +661,8 @@ def detect_encoder():
     return "libx264"
 
 
-def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, fps=None, live=False, pace=True):
+def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, fps=None, live=False, pace=True,
+              rends=None):
     fps = fps or CFG.fps
     re_flag = ["-re"] if pace else []       # buffered sessions read as fast as they can encode
     cmd = ["ffmpeg", "-v", "error", "-nostdin"]
@@ -659,24 +697,41 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, fps=None, 
         if offset > 0:
             cmd += ["-ss", f"{offset:.3f}"]
         cmd += re_flag + ["-i", source]
-    vf = (f"fps={fps}:start_time=0,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
-          f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p")
-    cmd += ["-map", "0:v:0", "-vf", vf]
-    if encoder == "h264_videotoolbox":
-        # live: keep up with the source. Files and VOD links: quality first.
-        cmd += ["-c:v", "h264_videotoolbox", "-realtime", "1" if live else "0", "-allow_sw", "1",
-                "-profile:v", "main", "-bf", "0", "-b:v", CFG.bitrate]
+    def fit(w, h):
+        return (f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p")
+
+    def video_out(rate, pattern):
+        """Encoder + segment muxer for one video output. Every output gets the
+        same GOP and forced keyframes, so renditions cut at the same frames."""
+        if encoder == "h264_videotoolbox":
+            # live: keep up with the source. Files and VOD links: quality first.
+            out = ["-c:v", "h264_videotoolbox", "-realtime", "1" if live else "0", "-allow_sw", "1",
+                   "-profile:v", "main", "-bf", "0", "-b:v", rate]
+        else:
+            out = ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+                   "-profile:v", "main", "-bf", "0", "-crf", "23",
+                   "-maxrate", rate, "-bufsize", scale_rate(rate, 2),
+                   "-keyint_min", str(fps), "-sc_threshold", "0"]
+        return out + ["-g", str(fps), "-force_key_frames", "expr:gte(t,n_forced*1)",
+                      "-bsf:v", "dump_extra=freq=keyframe,h264_metadata=aud=insert",
+                      "-f", "segment", "-segment_time", "1", "-segment_time_delta", f"{0.5 / fps:.4f}",
+                      "-segment_format", "h264", os.path.join(segdir, pattern)]
+
+    rends = [h for h in (rends or [PRIMARY]) if h in RENDS]
+    if len(rends) < 2:
+        cmd += ["-map", "0:v:0", "-vf", f"fps={fps}:start_time=0," + fit(WIDTH, HEIGHT)]
+        cmd += video_out(CFG.bitrate, "seg%06d.264")
     else:
-        m = re.match(r"^(\d+(?:\.\d+)?)([kKmM]?)$", CFG.bitrate)
-        buf = f"{float(m.group(1)) * 2:g}{m.group(2)}" if m else CFG.bitrate
-        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
-                "-profile:v", "main", "-bf", "0", "-crf", "23",
-                "-maxrate", CFG.bitrate, "-bufsize", buf,
-                "-keyint_min", str(fps), "-sc_threshold", "0"]
-    cmd += ["-g", str(fps), "-force_key_frames", "expr:gte(t,n_forced*1)",
-            "-bsf:v", "dump_extra=freq=keyframe,h264_metadata=aud=insert",
-            "-f", "segment", "-segment_time", "1", "-segment_time_delta", f"{0.5 / fps:.4f}",
-            "-segment_format", "h264", os.path.join(segdir, "seg%06d.264")]
+        # one decode, one frame-rate conversion, then a branch per rendition
+        graph = f"[0:v:0]fps={fps}:start_time=0,split={len(rends)}" + "".join(f"[s{h}]" for h in rends)
+        for h in rends:
+            graph += f";[s{h}]{fit(RENDS[h][0], RENDS[h][1])}[v{h}]"
+        cmd += ["-filter_complex", graph]
+        for h in rends:
+            cmd += ["-map", f"[v{h}]"]
+            cmd += video_out(scale_rate(CFG.bitrate, RENDS[h][2]),
+                             "seg%06d.264" if h == PRIMARY else f"r{h}_%06d.264")
     if with_audio:
         cmd += ["-map", amap, "-vn", "-af", "aresample=async=1:first_pts=0",
                 "-ar", str(AUDIO_RATE), "-ac", "1", "-c:a", "pcm_s16le",
@@ -687,7 +742,8 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, fps=None, 
 class Run:
     """One decode session: one ffmpeg process, its segments and its PCM."""
 
-    def __init__(self, sid, source, offset, buffered=False):
+    def __init__(self, sid, source, offset, buffered=False, rends=None):
+        self.rends = session_rends(source, rends)   # heights encoded side by side
         self.sid = sid
         self.source = source
         self.offset = offset
@@ -786,7 +842,7 @@ class Run:
             errlog = os.path.join(self.segdir, "ffmpeg.log")
             live = self.live or (is_url(self.source) and not self.duration) or self.source is None
             cmd = build_cmd(self.source, self.offset, self.segdir, encoder, with_audio, plan,
-                            fps=self.fps, live=live, pace=not self.buffered)
+                            fps=self.fps, live=live, pace=not self.buffered, rends=self.rends)
             try:
                 with open(errlog, "wb") as ef:
                     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=ef,
@@ -883,29 +939,46 @@ class Run:
                     self.latest = max(self.latest, idx)
                     old = [i for i in self.segs if i < self.latest - self.seg_keep]
                     for i in old:
-                        try:
-                            os.unlink(self.segs[i][0])
-                        except OSError:
-                            pass
+                        for h in self.rends:
+                            try:
+                                os.unlink(rend_path(self.segdir, h, i))
+                            except OSError:
+                                pass
                         del self.segs[i]
                     self.cond.notify_all()
             if final or self.stopped:
                 return
             time.sleep(0.05)
 
-    def get_seg(self, idx, wait=0.0):
-        """(bytes, first_frame, nframes) or None. Waits for the next segment."""
+    def get_seg(self, idx, wait=0.0, rend=None):
+        """(bytes, first_frame, nframes) or None. Waits for the next segment.
+        With rend (a height in self.rends) the bytes are that rendition's;
+        frame numbers always come from the primary one, which cuts at the
+        same frames. self.served says which rendition a call returned."""
         with self.cond:
             if wait and idx not in self.segs and self.latest < idx <= self.latest + 2:
                 self.cond.wait_for(lambda: idx in self.segs or self.stopped or self.finished, timeout=wait)
             ent = self.segs.get(idx)
         if not ent:
             return None
+        path, served = ent[0], PRIMARY
+        if rend in self.rends and rend != PRIMARY:
+            alt, nxt = rend_path(self.segdir, rend, idx), rend_path(self.segdir, rend, idx + 1)
+            for _ in range(10):         # complete once ffmpeg has opened the next one
+                if self.exited or os.path.exists(nxt):
+                    break
+                time.sleep(0.05)
+            if (self.exited or os.path.exists(nxt)) and os.path.exists(alt):
+                path, served = alt, rend
         try:
-            with open(ent[0], "rb") as f:
-                return f.read(), ent[1], ent[2]
+            with open(path, "rb") as f:
+                data = f.read()
         except OSError:
             return None
+        if not data and served != PRIMARY:
+            return self.get_seg(idx)
+        threading.current_thread().bb_served = served
+        return data, ent[1], ent[2]
 
     # -- audio
     def _audio_push(self, chunk):
@@ -1145,6 +1218,7 @@ class Controller:
         self.clients = {}
         self.fps = CFG.fps          # frame rate of the latest session
         self.want_buffer = False    # the player that started this title asked for buf=1
+        self.want_rends = None      # ... and for these renditions (rends=480,720,1080)
         self.end_pending = False    # buffered: encoder finished, the viewer has not yet
         self.restarts = deque(maxlen=4)
 
@@ -1196,6 +1270,7 @@ class Controller:
                 "has_audio": run.has_audio if run else None,
                 "encoder": run.encoder if run else CFG.encoder,
                 "mjpeg": bool(run and run.mjpeg and not run.mjpeg.dead),
+                "rends": run.rends if run else [PRIMARY],
                 "buffered": bool(run and run.buffered),
                 "buf_seg": int(run.view) if run and run.buffered else None,
                 "error": self.error,
@@ -1211,16 +1286,17 @@ class Controller:
         self.rest_state = "idle"
         self.last_activity = time.time()
         self.end_pending = False
-        self.run = Run(self.sid, self.source, self.offset, buffered=self.want_buffer)
+        self.run = Run(self.sid, self.source, self.offset, buffered=self.want_buffer, rends=self.want_rends)
         self.fps = self.run.fps
         log(f"session {self.sid}: start {public_src(self.source)!r} at {self.offset:.1f}s, {self.fps} fps"
-            + (", buffered" if self.run.buffered else ""))
+            + (", buffered" if self.run.buffered else "")
+            + (f", renditions {self.run.rends}" if len(self.run.rends) > 1 else ""))
 
     @staticmethod
     def _near_end(pos, dur):
         return bool(dur) and (pos >= dur - END_SLACK or pos >= dur * END_FRACTION)
 
-    def play(self, key, t, buffer=False):
+    def play(self, key, t, buffer=False, rends=None):
         # local files probe in milliseconds (and are cached): know the duration
         # up front so the very first status already says "seekable"
         # Page links are resolved here too (cached afterwards), so /play can
@@ -1237,6 +1313,7 @@ class Controller:
         with self.lock:
             self._remember()
             self.want_buffer = bool(buffer)
+            self.want_rends = rends
             if t is None:
                 saved = POS.get(key).get("position", 0.0) if key is not None else 0.0
                 t = max(0.0, saved - RESUME_REWIND) if saved > RESUME_REWIND else 0.0
@@ -1741,7 +1818,8 @@ class Handler(BaseHTTPRequestHandler):
         t = _qfloat(q, "t")
         try:
             key = resolve_source(q["src"][0].strip()) if "src" in q else CTL.source
-            CTL.play(key, t, buffer=q.get("buf", [""])[0] == "1")
+            rends = [int(x) for x in q.get("rends", [""])[0].split(",") if x.isdigit() and int(x) in RENDS]
+            CTL.play(key, t, buffer=q.get("buf", [""])[0] == "1", rends=rends or None)
         except SourceError as e:
             return self._json(e.code, e.as_json())
         CTL.touch(cid, autostart=False)
@@ -1777,7 +1855,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if run:
             run.note_client(idx, _qfloat(q, "p"))
-        got = run.get_seg(idx, wait=2.0) if run else None
+        got = run.get_seg(idx, wait=2.0, rend=_qint(q, "q")) if run else None
         if run and run.stopped:
             return self._send(409, "stale session", headers=self._state_headers(CTL.run))
         headers = self._state_headers(run)
@@ -1786,6 +1864,7 @@ class Handler(BaseHTTPRequestHandler):
         data, first, n = got
         headers["X-Seg-Start"] = f"{first / run.fps:.6f}"
         headers["X-Seg-Frames"] = str(n)
+        headers["X-Seg-Rend"] = str(getattr(threading.current_thread(), "bb_served", PRIMARY))
         if "av" in q and run.buffered:
             # buffered sessions: this segment's audio rides along, after the video bytes
             headers["X-Seg-Video"] = str(len(data))

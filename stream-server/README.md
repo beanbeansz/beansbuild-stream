@@ -103,6 +103,24 @@ that does not send `buf=1` keep the real-time path below. `--no-buffer`
 turns the feature off; `?buf=0` on the player page does the same for one
 device.
 
+**Renditions (seamless quality changes).** When the player asks for them
+(`/play?...&rends=480,720,1080`), the one ffmpeg splits the picture after
+the frame-rate filter and encodes each height as its own segment output,
+all with the same GOP and forced keyframes, so segment N of every rendition
+holds the same frames. 720 is always there and is the reference (its files
+are the usual `seg%06d.264`); 1080 is only encoded when the source is about
+that tall. Bitrates are 0.4x / 1x / 2x of `--bitrate`. `/seg?i=N&q=H`
+returns that rendition (`X-Seg-Rend` says which one was served; a rendition
+that is missing falls back to 720). The player changes quality by fetching
+the next segments with another `q`: no new session, no pause. Its decoder is
+flushed and given the new parameters when it reaches the first picture of
+the new rendition. In a buffered session the pictures already fetched more
+than two segments ahead are dropped and fetched again, video only, so the
+change shows after about 2 s instead of after the whole buffer. Encoding
+several renditions costs that much more CPU; a player that does not send
+`rends` gets the single 720 output as before, and `?rends=0` on the player
+page turns it off for one device.
+
 **Sessions.** Every (re)start increments the session id. Segment indexes
 restart at 0 with each session, so clients send `s=<session>` and get `409`
 when it is stale. `/seg` answers carry `X-Session`, `X-Seg-Latest`,
@@ -240,12 +258,12 @@ an address, but it cannot add that header.
 | `/login?k=T` | set the HttpOnly cookie, redirect to `/player`. Browsers without it get a small token form |
 | `/player` | library + player page |
 | `/status.json` | `session`, `state` (`idle` `starting` `playing` `ended` `error`), `decoding`, `viewers`, `source`, `title`, `position`, `offset`, `duration`, `seekable`, `live`, `seg_latest`, `fps`, `encoder`, `has_audio`, `mjpeg`, `error` |
-| `/play?src=S&t=SEC` | restart the session at source S and position SEC (input-side `-ss`). `src`: a title path relative to `--media`, a direct media URL, a page link (see Page links), or `test`. No `src` = current source; no `t` = saved position |
+| `/play?src=S&t=SEC` | optional `&buf=1` (buffer-ahead) and `&rends=480,720,1080` (renditions). Restart the session at source S and position SEC (input-side `-ss`). `src`: a title path relative to `--media`, a direct media URL, a page link (see Page links), or `test`. No `src` = current source; no `t` = saved position |
 | `/stop?t=SEC` | pause: stop decoding now, remember SEC |
 | `/api/library` | `{media, items: [{name, src, folder, size, mtime, position, duration, updated}], links: [{name, src, host, position, duration, live, updated, thumb}], link_support, now}` |
 | `/api/ytsearch?q=Q` | `{query, results: [{id, url, title, channel, duration, live, thumbnail, position}], cached}`. `duration` is `null` for live results; `position` is the saved resume point |
 | `/thumb?src=S` | JPEG poster for a title (cached in `.thumbs/`) |
-| `/seg?i=N&s=SESSION` | H.264 segment N. In a buffered session `&av=1` appends that segment's PCM and `&p=SEC` reports the viewer's time |
+| `/seg?i=N&s=SESSION` | H.264 segment N. `&q=H` picks a rendition. In a buffered session `&av=1` appends that segment's PCM and `&p=SEC` reports the viewer's time |
 | `/audio?s=SESSION&d=DELAY` | PCM stream; add `poll=1&from=BYTE` for polling |
 | `/frame.jpg?t=&after=` | JPEG frame (starts the JPEG pipeline) |
 | `/frames` | multipart JPEG stream, desktop browsers only |

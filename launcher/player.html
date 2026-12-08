@@ -151,6 +151,7 @@
       <button class="ctl" id="backBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span id="backLabel">Library</span></button>
       <div id="title"></div>
       <div id="stats"></div>
+      <button class="ctl hidden" id="qualBtn" aria-label="Picture quality"></button>
       <button class="ctl" id="restartBtn">Start over</button>
       <button class="ctl" data-fs><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
     </div>
@@ -258,8 +259,14 @@
   var audioDead = false, audioDeadline = 0, perfAnchor = null, jpegAnchor = null;
   // buffer-ahead state: aq = fetched PCM not yet scheduled, {t: media seconds, pcm: Uint8Array}
   var buf = { on: false, blocked: false, aq: [], firstT: 0, fetchedEnd: 0, audioEnd: 0,
-              started: false, waiting: false, done: false, stalls: 0 };
+              started: false, waiting: false, done: false, stalls: 0,
+              next: 0, vfill: 0, sw: 0 };  // fetch cursor; video-only refill cursor after a rendition change
   window.__bbBuf = buf;        // read by tests and handy in the console
+  // renditions: the heights this session encodes side by side, and the one being fetched
+  var NORENDS = params.get("rends") === "0";
+  var rend = { cur: 720, list: [720], switches: 0, gap: 0, lastPaint: 0 };
+  try { rend.cur = parseInt(localStorage.getItem("bb_rend"), 10) || 720; } catch (e) {}
+  window.__bbRend = rend;
 
   function ensureAudio() {              // call from a tap, so the context may start
     try {
@@ -436,7 +443,22 @@
       return true;
     } catch (e) { fallBackToJpeg("decoder setup failed: " + e.message); return false; }
   }
+  var reconf = false;
+  function switchDecoder(cfg) {          // same decoder object: flush what it holds, then new parameters
+    var d = decoder, g = gen;
+    reconf = true;
+    var go = function () {
+      reconf = false;
+      if (d !== decoder || g !== gen) return;
+      try {
+        d.configure({ codec: "avc1." + hexByte(cfg.sps[1]) + hexByte(cfg.sps[2]) + hexByte(cfg.sps[3]), description: buildAvcC(cfg.sps, cfg.pps), optimizeForLatency: true });
+        decoderKey = cfg.key; rend.switches++;
+      } catch (e) { fallBackToJpeg("decoder reconfigure failed: " + e.message); }
+    };
+    d.flush().then(go, go);
+  }
   function closeDecoder() {
+    reconf = false;
     if (decoder) { var d = decoder; decoder = null; try { d.close(); } catch (e) {} }
     decoderKey = "";
   }
@@ -445,16 +467,20 @@
     frames = []; pending = [];
   }
 
-  function feedSegment(u8, startSec, my) {
+  function feedSegment(u8, startSec, my, segIdx) {
     var nals = splitNals(u8), sps = null, pps = null, i, t, nal;
     for (i = 0; i < nals.length; i++) {
       if (!nals[i].length) continue;
       t = nals[i][0] & 0x1F;
       if (t === 7 && !sps) sps = nals[i]; else if (t === 8 && !pps) pps = nals[i];
     }
+    // The stream parameters ride along with the access units: a change (another
+    // rendition) is applied by pumpDecoder() when it reaches that picture, not
+    // here, where it would cut off pictures that are still waiting to be shown.
+    var cfg = null;
     if (sps && pps) {
-      var key = sig(sps) + "/" + sig(pps);
-      if (key !== decoderKey) { if (!configureDecoder(sps, pps, my)) return; decoderKey = key; }
+      cfg = { key: sig(sps) + "/" + sig(pps), sps: sps, pps: pps };
+      if (!decoder) { if (!configureDecoder(sps, pps, my)) return; decoderKey = cfg.key; }
     }
     if (!decoder) return;
     // group NAL units into access units (one picture each): a new one starts at
@@ -486,7 +512,7 @@
         data[o++] = (p.length >>> 24) & 0xFF; data[o++] = (p.length >>> 16) & 0xFF; data[o++] = (p.length >>> 8) & 0xFF; data[o++] = p.length & 0xFF;
         data.set(p, o); o += p.length;
       }
-      pending.push({ key: au.key, ts: Math.round((startSec + k / fps) * 1e6), data: data });
+      pending.push({ key: au.key, ts: Math.round((startSec + k / fps) * 1e6), data: data, cfg: cfg, seg: segIdx });
       k++;
     }
     if (!firstFeedAt) firstFeedAt = performance.now();
@@ -511,6 +537,11 @@
     while (pending.length && frames.length + d.decodeQueueSize < MAX_DECODED) {
       var c = pending[0];
       if (now !== null && c.ts > (now + 0.5) * 1e6) break;
+      if (c.cfg && c.cfg.key !== decoderKey) {         // another rendition starts at this picture
+        if (!c.key) { pending.shift(); continue; }
+        if (!reconf) switchDecoder(c.cfg);
+        break;                                         // resume once the old pictures are out
+      }
       pending.shift();
       if (waitKey) { if (!c.key) continue; waitKey = false; }
       try {
@@ -544,6 +575,9 @@
           var f = frames[pick];
           frames.splice(0, pick + 1);
           paint(f);
+          var tp = performance.now();                    // longest wait between two pictures (ms)
+          if (rend.lastPaint) rend.gap = Math.max(rend.gap, tp - rend.lastPaint);
+          rend.lastPaint = tp;
           lastLag = now - f.timestamp / 1e6;
           if (lastLag > 0.25 && !frames.length) lateFrames++;
           f.close();
@@ -567,7 +601,9 @@
     var next = Math.max(0, s.seg_latest - backlog);
     while (my === gen && mode === "h264") {
       var resp;
-      try { resp = await get("/seg", { i: next, s: cur.sid }, net.signal); }
+      var lq = { i: next, s: cur.sid };
+      if (rend.list.length > 1) lq.q = rend.shown;       // rendition for this segment
+      try { resp = await get("/seg", lq, net.signal); }
       catch (e) { if (my !== gen) return; await sleep(500); continue; }
       if (my !== gen || mode !== "h264") return;
       if (resp.status === 401) { needAuth(); return; }
@@ -591,6 +627,41 @@
       if (latest - next > backlog) { next = latest; liveJumps++; }       // fell behind: jump to the live edge
     }
   }
+
+  // ------------------------------------------------------------ renditions
+  // The server can encode 480/720/1080 side by side, cut at the same frames
+  // (/play?rends=...). /seg?q=H picks one per segment, so changing quality
+  // is just fetching the next segments from another rendition: the session,
+  // the audio and the clock carry on. setRendition() is the one entry point
+  // (window.bbSetRendition for a quality ladder living elsewhere).
+  function drawQual() {
+    $("qualBtn").textContent = rend.shown + "p";
+    $("qualBtn").classList.toggle("hidden", rend.list.length < 2);
+  }
+  function setRendition(h) {
+    if (rend.list.indexOf(h) < 0 || h === rend.shown) return false;
+    rend.cur = rend.shown = h;
+    try { localStorage.setItem("bb_rend", String(h)); } catch (e) {}
+    drawQual();
+    if (buf.on) bufSwitch();             // live path: the next segment fetched is already the new one
+    return true;
+  }
+  window.bbSetRendition = setRendition;
+  function bufSwitch() {
+    // What is already fetched is in the old rendition. Keep the next two
+    // segments (they are about to play), drop the encoded pictures after
+    // them and fetch those segments again, video only, in the new one.
+    var cut = Math.floor(bufClock() + 1e-6) + 2;
+    if (cut >= buf.next) return;         // nothing fetched that far: new fetches are enough
+    pending = pending.filter(function (a) { return a.seg === undefined || a.seg < cut; });
+    buf.vfill = cut;
+    buf.sw++;                            // a fetch in flight is thrown away and repeated
+  }
+  $("qualBtn").addEventListener("click", function (e) {
+    e.stopPropagation();
+    setRendition(rend.list[(rend.list.indexOf(rend.shown) + 1) % rend.list.length]);
+    pokeUi();
+  });
 
   // ------------------------------------------------------------ buffer-ahead playback
   // For sources with a known length the server encodes ahead of the viewer and
@@ -640,18 +711,24 @@
   }
   async function runBuffered(my, s) {
     var next = Math.max(0, s.buf_seg || 0), first = true;
+    buf.next = buf.vfill = next;
     while (my === gen && buf.on) {
-      if (buf.done || bufAhead() >= BUF_TARGET) { await sleep(200); continue; }
-      var resp;
-      try { resp = await get("/seg", { i: next, s: cur.sid, av: 1, p: Math.max(0, bufClock()).toFixed(2) }, net.signal); }
+      var refill = buf.vfill < buf.next;                 // after a rendition change: video only, see bufSwitch()
+      if (!refill && (buf.done || bufAhead() >= BUF_TARGET)) { await sleep(200); continue; }
+      next = refill ? buf.vfill : buf.next;
+      var resp, sw = buf.sw, sq = { i: next, s: cur.sid, p: Math.max(0, bufClock()).toFixed(2) };
+      if (!refill) sq.av = 1;
+      if (rend.list.length > 1) sq.q = rend.shown;
+      try { resp = await get("/seg", sq, net.signal); }
       catch (e) { if (my !== gen) return; await sleep(400); continue; }
       if (my !== gen) return;
       if (resp.status === 401) { needAuth(); return; }
       if (sessionMoved(resp, my)) return;
       var latest = parseInt(resp.headers.get("X-Seg-Latest"), 10);
       var state = resp.headers.get("X-Stream-State") || "";
+      if (sw !== buf.sw) continue;                       // quality changed meanwhile: ask again
       if (resp.status !== 200) {
-        if (state === "ended" && !isNaN(latest) && next > latest) { buf.done = true; continue; }
+        if (!refill && state === "ended" && !isNaN(latest) && next > latest) { buf.done = true; continue; }
         if (state === "error") { rejoin(my); return; }
         await sleep(state === "idle" ? 500 : 150);
         continue;
@@ -659,17 +736,19 @@
       var body;
       try { body = new Uint8Array(await resp.arrayBuffer()); } catch (e) { if (my !== gen) return; await sleep(300); continue; }
       if (my !== gen) return;
+      if (sw !== buf.sw) continue;
       var start = parseFloat(resp.headers.get("X-Seg-Start"));
       if (isNaN(start)) start = next;
+      if (refill) { feedSegment(body, start, my, next); buf.vfill++; continue; }
       var vlen = parseInt(resp.headers.get("X-Seg-Video"), 10);
       if (isNaN(vlen) || vlen > body.length) vlen = body.length;
       var pcm = body.subarray(vlen, vlen + ((body.length - vlen) & ~1));
       if (first) { buf.firstT = start; first = false; }
-      feedSegment(body.subarray(0, vlen), start, my);
+      feedSegment(body.subarray(0, vlen), start, my, next);
       if (mode !== "h264") return;       // the decoder refused the stream: playAt() has taken over
       buf.aq.push({ t: start, pcm: pcm });
       buf.fetchedEnd = start + (pcm.length / BPS || (parseInt(resp.headers.get("X-Seg-Frames"), 10) || fps) / fps);
-      next++;
+      buf.next = buf.vfill = next + 1;
     }
   }
 
@@ -730,6 +809,12 @@
     cur.sid = s.session; cur.offset = s.offset || 0; cur.duration = s.duration || null;
     cur.src = s.source; cur.title = s.title || ""; cur.seekable = !!s.seekable; cur.loop = !!s.loop; cur.live = !!s.live;
     if (s.fps) fps = s.fps;
+    rend.list = (s.rends && s.rends.length) ? s.rends : [720];
+    if (rend.list.indexOf(rend.cur) < 0) {             // nearest one this session has, not above the wish
+      var below = rend.list.filter(function (h) { return h <= rend.cur; });
+      rend.shown = below.length ? below[below.length - 1] : rend.list[0];
+    } else rend.shown = rend.cur;
+    drawQual();
     $("title").textContent = cur.title;
   }
   function stopLoops() {                 // after this no old loop, callback or frame survives
@@ -750,7 +835,7 @@
     applyStatus(s);
     mode = baseMode;
     ui.playing = true; ui.busy = false; ui.seekTarget = null;
-    streamEnded = false; audioDead = false; posterDrawn = false;
+    streamEnded = false; audioDead = false; posterDrawn = false; rend.lastPaint = 0;
     fedChunks = decodedFrames = 0; firstFeedAt = 0; lateFrames = lateSecs = 0; tickN = 0;
     audioDeadline = performance.now() + (audioDelay + 4) * 1000;
     hideMsg();
@@ -793,6 +878,7 @@
     try {
       var q = { src: src };
       if (baseMode === "h264" && !NOBUF && !buf.blocked) q.buf = 1;     // ask for buffer-ahead
+      if (baseMode === "h264" && !NORENDS) q.rends = "480,720,1080";    // ask for switchable renditions
       if (t !== null && t !== undefined) q.t = Math.max(0, t).toFixed(2);
       var s = await getJSON("/play", q);
       if (seq !== playSeq) return;
@@ -859,6 +945,7 @@
     var lead = audioCtx && anchors.length ? Math.max(0, nextTime - audioCtx.currentTime) : 0;
     $("stats").textContent = (mode === "h264" ? "H.264" : "JPEG") + " · " + drawRate + " fps" +
       (mode === "h264" ? " · q " + frames.length + "+" + pending.length + " · lag " + Math.round(lastLag * 1000) + " ms" : "") +
+      (rend.list.length > 1 ? " · " + canvas.height + "p" : "") +
       (buf.on ? " · buf " + Math.max(0, bufAhead()).toFixed(0) + " s" + (buf.stalls ? " · stalls " + buf.stalls : "") : "") +
       " · audio " + (audioClock() !== null ? Math.round(lead * 1000) + " ms" + (audioMode === "poll" ? " (poll)" : "") : (audioDead ? "off" : "…")) +
       (liveJumps ? " · jumps " + liveJumps : "");
