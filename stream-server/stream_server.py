@@ -23,6 +23,8 @@ Endpoints (all but /login need the token when --token is set):
   /stop?t=SEC           (same header rule) pause: stop decoding now and
                         remember the position
   /api/library          JSON list of the --media folder
+  /api/twitch?c=NAME    a Twitch channel: live state and past broadcasts
+                        (channel=NAME also works; the player uses that)
   /thumb?src=S          JPEG poster for a library title
   /seg?i=N&s=SESSION    H.264 segment N (long-polls ~2 s for the next one)
   /audio                PCM stream (chunked), or /audio?poll=1 for polling
@@ -582,6 +584,131 @@ def search_response(query):
         saved = POS.get(r["url"])
         out.append(dict(r, position=saved.get("position", 0.0) if not r["live"] else 0.0))
     return {"query": q, "results": out, "cached": cached}
+
+
+# ---------------------------------------------------------------- Twitch channels
+
+TW_NAME = re.compile(r"^[A-Za-z0-9_]{2,25}$")
+TW_MAX = 30                     # past broadcasts returned
+TW_TTL = 300                    # a channel is answered from memory this long
+_twitch = {}                    # channel login -> (time, feed dict or SourceError)
+_twitch_lock = threading.Lock()
+
+
+def _tw_ytdlp(args, timeout=45):
+    """One yt-dlp metadata call. Returns (info or None, error text or None)."""
+    cmd = [CFG.ytdlp, "--ignore-config", "--no-warnings", "--no-progress", "-J"] + args   # no cookies, no logins
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, "timed out"
+    except OSError as e:
+        return None, f"yt-dlp could not be run ({e})"
+    if r.returncode != 0:
+        lines = [l for l in r.stderr.decode("utf-8", "replace").splitlines() if l.strip()]
+        return None, (re.sub(r"^ERROR:\s*", "", lines[-1]) if lines else "yt-dlp failed")[:300]
+    try:
+        info = json.loads(r.stdout)
+    except ValueError:
+        return None, "yt-dlp returned no data"
+    return (info, None) if isinstance(info, dict) else (None, "yt-dlp returned no data")
+
+
+def _tw_thumb(url):
+    if not is_url(url):
+        return None
+    return re.sub(r"%?\{width\}", "640", re.sub(r"%?\{height\}", "360", url))
+
+
+def twitch_channel(name):
+    """A Twitch channel's live state and past broadcasts, through yt-dlp.
+    Public data only. Returns (feed, cached)."""
+    c = (name or "").strip()
+    c = re.sub(r"^(?:https?://)?(?:(?:www|m|go)\.)?twitch\.tv/", "", c, flags=re.I)
+    c = c.lstrip("@").split("/")[0].split("?")[0].strip().lower()
+    if not c:
+        raise SourceError(400, "Type a Twitch channel name.", code="bad_channel")
+    if not TW_NAME.match(c):
+        raise SourceError(404, "That is not a Twitch channel name. Use the name from the channel's "
+                               "address (letters, numbers and underscores).", code="no_channel")
+    if not CFG.ytdlp:
+        raise SourceError(503, "Link support is unavailable: yt-dlp is not installed on the server. "
+                               "Library titles and direct video URLs still work.", code="no_ytdlp")
+    missing = SourceError(404, f"No Twitch channel named “{c}” was found.", code="no_channel")
+    with _twitch_lock:              # one channel at a time; a repeat waits and hits the cache
+        hit = _twitch.get(c)
+        if hit and time.time() - hit[0] < TW_TTL:
+            if isinstance(hit[1], SourceError):
+                raise hit[1]
+            return hit[1], True
+        page = f"https://www.twitch.tv/{c}"
+        out = {}
+
+        def ask(key, args):
+            out[key] = _tw_ytdlp(args)
+        calls = [threading.Thread(target=ask, daemon=True, args=("vods", [
+                     "--flat-playlist", "--playlist-end", str(TW_MAX), "--",
+                     page + "/videos?filter=archives&sort=time"])),
+                 threading.Thread(target=ask, daemon=True, args=("live", ["--no-playlist", "--", page]))]
+        for t in calls:
+            t.start()
+        for t in calls:
+            t.join()
+        (vods, vods_err), (live, live_err) = out["vods"], out["live"]
+        gone = lambda e: bool(e) and ("not found" in e.lower() or "does not exist" in e.lower())
+        if gone(vods_err) or gone(live_err):
+            _twitch[c] = (time.time(), missing)
+            log(f"twitch {c}: no such channel")
+            raise missing
+        offline = bool(live_err) and "not currently live" in live_err.lower()
+        if vods is None and live is None and not offline:
+            raise SourceError(502, "Twitch could not be reached: " + (vods_err or live_err or "unknown error"),
+                              code="twitch_failed")
+        videos, seen = [], set()
+        for e in (vods or {}).get("entries") or []:
+            if not isinstance(e, dict):
+                continue
+            m = re.match(r"^https://www\.twitch\.tv/videos/(\d+)$", str(e.get("url") or ""))
+            if not m or m.group(1) in seen:
+                continue
+            seen.add(m.group(1))
+            dur = e.get("duration")
+            videos.append({"id": m.group(1), "url": m.group(0),
+                           "title": (e.get("title") or "").strip() or "Past broadcast",
+                           "duration": float(dur) if isinstance(dur, (int, float)) and dur > 0 else None,
+                           "thumbnail": _tw_thumb(e.get("thumbnail"))})
+            if len(videos) >= TW_MAX:
+                break
+        feed = {"channel": c, "name": c, "url": page, "live": live is not None, "stream": None, "videos": videos,
+                # what could not be read this time, if anything (the rest is still shown)
+                "live_checked": live is not None or offline, "videos_checked": vods is not None}
+        if live is not None:
+            thumbs = [t.get("url") for t in live.get("thumbnails") or [] if isinstance(t, dict)]
+            viewers = live.get("concurrent_view_count")
+            if viewers is None:
+                viewers = live.get("view_count")
+            feed["name"] = live.get("uploader") or c
+            feed["stream"] = {"url": page,
+                              "title": (live.get("description") or "").strip() or f"{feed['name']} is live",
+                              "viewers": viewers if isinstance(viewers, int) else None,
+                              "thumbnail": _tw_thumb(live.get("thumbnail") or (thumbs[-1] if thumbs else None))}
+        if len(_twitch) >= 40:
+            for k in sorted(_twitch, key=lambda k: _twitch[k][0])[:10]:
+                del _twitch[k]
+        if feed["live_checked"] and feed["videos_checked"]:     # a partial answer is asked again next time
+            _twitch[c] = (time.time(), feed)
+        log(f"twitch {c}: {'live' if feed['live'] else 'offline' if offline else 'live state unknown'}, "
+            f"{len(videos)} past broadcasts" + ("" if vods is not None else f" (list failed: {vods_err})"))
+        return feed, False
+
+
+def twitch_response(name):
+    feed, cached = twitch_channel(name)
+    videos = []
+    for v in feed["videos"]:        # resume points are added fresh, not cached
+        videos.append(dict(v, position=POS.get(v["url"]).get("position", 0.0)))
+    return dict(feed, videos=videos, cached=cached)
 
 
 # ---------------------------------------------------------------- positions
@@ -1763,6 +1890,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, search_response(q.get("q", [""])[0]))
             except SourceError as e:
                 self._json(e.code, e.as_json())
+        elif path == "/api/twitch":
+            try:
+                # the player sends its viewer id as c= on every request, so it names
+                # the channel with channel=; a direct call may use c=
+                self._json(200, twitch_response((q.get("channel") or q.get("c") or [""])[0]))
+            except SourceError as e:
+                self._json(e.code, e.as_json())
         elif path == "/thumb":
             self._thumb(q)
         elif path in ("/player", "/launcher/player.html"):
@@ -1781,7 +1915,7 @@ class Handler(BaseHTTPRequestHandler):
                 f"position: {s['position']}\nduration: {s['duration']}\n"
                 f"decoding: {'on' if s['decoding'] else 'idle (starts when a viewer connects)'}\n"
                 f"viewers: {s['viewers']}\nencoder: {s['encoder']}\n"
-                "endpoints: /player /status.json /play /stop /api/library /api/ytsearch /thumb /seg /frame.jpg /frames /audio /login\n"))
+                "endpoints: /player /status.json /play /stop /api/library /api/ytsearch /api/twitch /thumb /seg /frame.jpg /frames /audio /login\n"))
         else:
             self._send(404, "not found")
 

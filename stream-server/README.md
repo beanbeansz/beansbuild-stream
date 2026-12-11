@@ -241,6 +241,35 @@ reads "Results" and returns to the same results, query and scroll position.
   `search_failed` (yt-dlp's message included, for example when YouTube
   rate-limits the Mac).
 
+
+## Twitch
+
+The home screen has a **Twitch** section (the **Twitch** button at the top
+jumps to it; `/player#twitch` does the same). yt-dlp has no Twitch search,
+so a channel is opened by its name: type it (or paste the channel's
+address) and tap **Go**. The channel's view shows a tile with a LIVE badge
+first when the channel is live, then its past broadcasts (thumbnail, title,
+duration, resume point). A tile plays through the same pipeline as a pasted
+link: the live stream in real time without seeking, a past broadcast with
+the buffer and the scrub bar.
+
+- **Your channels.** Every channel opened successfully is kept as a chip
+  under the field, newest first, in this browser's storage. Tap a chip to
+  reopen the channel, tap its × to remove it. The list starts empty.
+- **How it lists.** `/api/twitch?c=<name>` (the player sends
+  `channel=<name>`, because it already uses `c` for its viewer id) makes two yt-dlp calls at once:
+  flat-playlist mode over the channel's past broadcasts
+  (`twitch.tv/<name>/videos?filter=archives`) and a metadata call on the
+  channel page, which succeeds only while the channel is live. The answer
+  is kept in memory for 5 minutes per channel, so a channel that goes live
+  can take up to 5 minutes to show the LIVE tile. If one of the two calls
+  fails, the other half is still shown and nothing is cached.
+- **Unknown channel.** A name Twitch does not know, or one that cannot be a
+  Twitch name, gets a `404` with a plain message, shown under the field.
+- **Public content only**, as with YouTube: no Twitch sign-in, no cookies.
+  Subscriber-only broadcasts are listed but will not play, and live streams
+  carry whatever ads Twitch inserts for signed-out viewers.
+
 ## Endpoints
 
 All need the cookie (or `?k=<token>`) when `--token` is set; otherwise `401`.
@@ -262,6 +291,7 @@ an address, but it cannot add that header.
 | `/stop?t=SEC` | pause: stop decoding now, remember SEC |
 | `/api/library` | `{media, items: [{name, src, folder, size, mtime, position, duration, updated}], links: [{name, src, host, position, duration, live, updated, thumb}], link_support, now}` |
 | `/api/ytsearch?q=Q` | `{query, results: [{id, url, title, channel, duration, live, thumbnail, position}], cached}`. `duration` is `null` for live results; `position` is the saved resume point |
+| `/api/twitch?c=NAME` | `{channel, name, url, live, stream: {url, title, viewers, thumbnail} or null, videos: [{id, url, title, duration, thumbnail, position}], live_checked, videos_checked, cached}`. Up to 30 past broadcasts, newest first. Unknown channel: `404 {error, code: "no_channel"}` |
 | `/thumb?src=S` | JPEG poster for a title (cached in `.thumbs/`) |
 | `/seg?i=N&s=SESSION` | H.264 segment N. `&q=H` picks a rendition. In a buffered session `&av=1` appends that segment's PCM and `&p=SEC` reports the viewer's time |
 | `/audio?s=SESSION&d=DELAY` | PCM stream; add `poll=1&from=BYTE` for polling |

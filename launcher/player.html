@@ -50,6 +50,24 @@
   #ytGrid { margin-top: 26px; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
   #ytGrid .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0; margin-bottom: 4px; }
   .thumb .corner { position: absolute; right: 10px; bottom: 12px; background: rgba(0,0,0,.82); color: #fff; font-size: 15px; font-weight: 600; padding: 3px 8px; border-radius: 7px; font-variant-numeric: tabular-nums; }
+  /* ---- twitch (a section of the home screen) ---- */
+  #twForm { display: flex; gap: 12px; max-width: 900px; }
+  #twForm input { flex: 1; min-width: 0; height: 60px; font: inherit; font-size: 18px; padding: 0 18px; border-radius: 14px; border: 1px solid #3f3f46; background: #121214; color: #fff; }
+  #twChipsWrap { margin-top: 16px; }
+  #twChipsWrap .lbl, #twChanHead .state { font-size: 16px; color: #a1a1aa; }
+  #twChips { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+  .chip { display: inline-flex; align-items: stretch; height: 60px; border-radius: 14px; background: #1c1c1e; border: 1px solid #3f3f46; overflow: hidden; }
+  .chip.on { border-color: #f5f5f4; }
+  .chip .go { font-size: 18px; font-weight: 600; padding: 0 8px 0 22px; }
+  .chip .x { width: 54px; font-size: 26px; color: #a1a1aa; }
+  .chip button:active { background: #2a2a2e; }
+  #twBusy { display: flex; align-items: center; gap: 14px; margin-top: 22px; font-size: 18px; color: #d4d4d8; }
+  #twBusy i { width: 32px; height: 32px; border-radius: 50%; border: 4px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin .9s linear infinite; }
+  #twNote { margin-top: 22px; font-size: 18px; color: #d4d4d8; line-height: 1.45; max-width: 900px; overflow-wrap: anywhere; }
+  #twChanHead { display: flex; align-items: center; gap: 14px; margin: 24px 0 14px; }
+  #twChanHead .who { font-size: 24px; font-weight: 650; overflow-wrap: anywhere; }
+  #twChanHead .state { margin-right: auto; }
+  #twGrid .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0; margin-bottom: 4px; }
   /* ---- library tools: filter, sort, autoplay, folder headers ---- */
   #libTools { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
   #libTools input { flex: 1; min-width: 220px; max-width: 520px; height: 60px; font: inherit; font-size: 18px; padding: 0 18px; border-radius: 14px; border: 1px solid #3f3f46; background: #121214; color: #fff; }
@@ -102,6 +120,7 @@
     <h1>Mac Stream</h1>
     <span id="libStatus">Loading…</span>
     <button class="pill accent" id="ytOpen">YouTube</button>
+    <button class="pill" id="twOpen">Twitch</button>
     <button class="pill" id="libRefresh">Refresh</button>
     <button class="pill" data-fs>Fullscreen</button>
   </div>
@@ -117,6 +136,20 @@
     <div id="libNone" class="hidden">No titles match.</div>
   </div>
   <div id="empty" class="hidden"></div>
+  <div id="twitch">
+    <h2>Twitch</h2>
+    <form id="twForm" autocomplete="off">
+      <input id="twInput" type="text" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Twitch channel name" aria-label="Twitch channel name">
+      <button class="pill accent" type="submit">Go</button>
+    </form>
+    <div id="twChipsWrap" class="hidden"><div class="lbl">Your channels</div><div id="twChips"></div></div>
+    <div id="twBusy" class="hidden"><i></i><span>Opening the channel…</span></div>
+    <div id="twNote" class="hidden"></div>
+    <div id="twChan" class="hidden">
+      <div id="twChanHead"><span class="who" id="twWho"></span><span class="state" id="twState"></span><button class="pill" id="twClose">Close</button></div>
+      <div class="grid" id="twGrid"></div>
+    </div>
+  </div>
   <h2>Paste a link</h2>
   <form id="urlForm" autocomplete="off">
     <input id="urlInput" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="YouTube, Twitch, Vimeo… or a direct video URL" aria-label="Paste a link">
@@ -1057,6 +1090,7 @@
       ytMarkProgress(cur.src, cur.seekable ? p : 0);
       show("youtube");
     } else {
+      twMarkProgress(cur.src, cur.seekable ? p : 0);
       show("library");
       setTimeout(loadLibrary, wasPlaying ? 400 : 0);
     }
@@ -1321,6 +1355,103 @@
   });
   $("ytBack").addEventListener("click", function () { show("library"); loadLibrary(); });
 
+  // ------------------------------------------------------------ Twitch section
+  // Twitch has no search through yt-dlp, so a channel is opened by name.
+  // The server lists it (/api/twitch); a tile plays through the same /play
+  // pipeline as a pasted link, by its Twitch URL.
+  var tw = { seq: 0, open: "", tiles: {}, chans: [] };
+  try {
+    var twSaved = JSON.parse(localStorage.getItem("bb_twitch") || "[]");
+    if (Array.isArray(twSaved)) tw.chans = twSaved.filter(function (c) { return c && typeof c.id === "string"; }).slice(0, 24);
+  } catch (e) {}
+  function twSave() { try { localStorage.setItem("bb_twitch", JSON.stringify(tw.chans)); } catch (e) {} }
+  function twDrawChips() {
+    var box = $("twChips"); box.innerHTML = "";
+    tw.chans.forEach(function (c) {
+      var chip = document.createElement("span"); chip.className = "chip" + (c.id === tw.open ? " on" : "");
+      var go = document.createElement("button"); go.className = "go"; go.type = "button"; go.textContent = c.name || c.id;
+      go.addEventListener("click", function () { twOpenChannel(c.id); });
+      var x = document.createElement("button"); x.className = "x"; x.type = "button"; x.textContent = "\u00d7";
+      x.setAttribute("aria-label", "Remove " + (c.name || c.id));
+      x.addEventListener("click", function () {
+        tw.chans = tw.chans.filter(function (o) { return o.id !== c.id; });
+        twSave(); twDrawChips();
+      });
+      chip.appendChild(go); chip.appendChild(x); box.appendChild(chip);
+    });
+    $("twChipsWrap").classList.toggle("hidden", !tw.chans.length);
+  }
+  function twRemember(id, name) {        // the newest opened channel goes first
+    tw.chans = [{ id: id, name: name || id }].concat(tw.chans.filter(function (o) { return o.id !== id; })).slice(0, 24);
+    twSave();
+  }
+  function twVodTile(v, who) {
+    var bits = [];
+    if (v.position > 5) bits.push("Resume " + fmt(v.position));
+    bits.push(who);
+    var el = tile({ name: v.title, meta: bits.join(" \u00b7 "), img: v.thumbnail, corner: v.duration ? fmt(v.duration) : "",
+                    position: v.position, duration: v.duration,
+                    onTap: function () { open(v.url, v.title, null); } });
+    tw.tiles[v.url] = { el: el, v: v, who: who };
+    return el;
+  }
+  function twMarkProgress(src, pos) {    // show the resume point on the broadcast just watched
+    var t = tw.tiles[src];
+    if (!t || !t.el.parentNode) return;
+    t.v.position = pos || 0;
+    t.el.parentNode.replaceChild(twVodTile(t.v, t.who), t.el);
+  }
+  function twNote(text) { var n = $("twNote"); n.textContent = text || ""; n.classList.toggle("hidden", !text); }
+  function twCloseChannel() {
+    tw.seq++; tw.open = ""; tw.tiles = {};
+    $("twGrid").innerHTML = ""; twNote("");
+    $("twChan").classList.add("hidden"); $("twBusy").classList.add("hidden");
+    twDrawChips();
+  }
+  async function twOpenChannel(name) {
+    name = (name || "").trim();
+    if (!name) { $("twInput").focus(); return; }
+    var seq = ++tw.seq;
+    tw.tiles = {};
+    $("twInput").blur();
+    $("twGrid").innerHTML = ""; twNote("");
+    $("twChan").classList.add("hidden");
+    $("twBusy").classList.remove("hidden");
+    try {
+      var d = await getJSON("/api/twitch", { channel: name });
+      if (seq !== tw.seq) return;
+      var who = d.name || d.channel, vids = d.videos || [], grid = $("twGrid");
+      tw.open = d.channel;
+      twRemember(d.channel, who);
+      $("twInput").value = "";
+      $("twWho").textContent = who;
+      $("twState").textContent = d.live ? "Live now" : d.live_checked === false ? "Live status unknown" : "Offline";
+      if (d.live && d.stream) {
+        var s = d.stream, meta = ["Live now"];
+        if (typeof s.viewers === "number") meta.push(s.viewers.toLocaleString() + " watching");
+        grid.appendChild(tile({ name: s.title || who, meta: meta.join(" \u00b7 "), img: s.thumbnail, badge: "Live",
+                                onTap: function () { open(s.url, s.title || who, null); } }));
+      }
+      vids.forEach(function (v) { grid.appendChild(twVodTile(v, who)); });
+      if (d.videos_checked === false) twNote("The past broadcasts could not be loaded just now. Tap the channel again to retry.");
+      else if (!vids.length) twNote(d.live ? "No past broadcasts are saved on this channel." : who + " is offline and has no past broadcasts saved.");
+      $("twChan").classList.remove("hidden");
+    } catch (e) {
+      if (seq !== tw.seq) return;
+      tw.open = "";
+      twNote(e.message || "The channel could not be opened.");
+    }
+    twDrawChips();
+    $("twBusy").classList.add("hidden");
+  }
+  $("twForm").addEventListener("submit", function (e) { e.preventDefault(); twOpenChannel($("twInput").value); });
+  $("twClose").addEventListener("click", twCloseChannel);
+  $("twOpen").addEventListener("click", function () {
+    $("twitch").scrollIntoView();
+    if (!tw.open && !tw.chans.length) $("twInput").focus();
+  });
+  twDrawChips();
+
   // ------------------------------------------------------------ boot
   (async function () {
     baseMode = "jpeg";
@@ -1332,6 +1463,7 @@
     }
     loadLibrary();
     if (location.hash === "#youtube") show("youtube");
+    if (location.hash === "#twitch") $("twitch").scrollIntoView();
   })();
 })();
 </script>
