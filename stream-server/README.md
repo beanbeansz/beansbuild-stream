@@ -160,6 +160,26 @@ requests; an outdated yt-dlp is the usual cause of sudden failures. Seeking
 in a link is done by ffmpeg over HTTP and can take a few seconds longer than
 in a local file. Playlists play their first entry only.
 
+### When a session does not start (watchdog, ffmpeg's output in the log)
+
+ffmpeg's stderr (warnings and errors) is kept for each session, with yt-dlp's when it feeds the stream.
+
+- **Start watchdog.** If no first segment exists 20 s after ffmpeg started, ffmpeg is ended, `/status.json` goes to `"state": "error"` with `"error": "The stream did not start: no video arrived within 20 seconds (...)"`, and the player shows that text instead of buffering forever.
+- **Second way in for live page links.** A live HLS link (Twitch live) is first opened by ffmpeg itself. If that gives no segment in 10 s, the same session retries with yt-dlp's own downloader piping the stream into ffmpeg (`yt-dlp -o - ... | ffmpeg -i pipe:0`), with the full 20 s. `/status.json` shows which one is in use as `"ingest": "direct"` or `"yt-dlp"`. Once the piped path has delivered video for a stream, restarts of that stream go straight to it until the server restarts.
+- **Stall watchdog (live only).** No new segment for 30 s mid-stream ends ffmpeg; the usual restart-where-it-was logic then applies, and after repeated failures the session ends in an error.
+- **Live network reads** that hang for 15 s are an error (`-rw_timeout`) instead of a silent wait.
+
+What `server.log` shows:
+
+| Line | Meaning |
+| --- | --- |
+| `session N: first segment 1.2s after ffmpeg started (h264_videotoolbox, input direct)` | healthy start; anything ffmpeg said so far follows after `ffmpeg said:` |
+| `session N: *** no segment yet, 5s after ffmpeg started ... ***` | early note, followed by ffmpeg's last lines (each starts with `    | `) |
+| `session N: *** START WATCHDOG: no first segment after 10s (..., input direct); ending ffmpeg ***` | first try gave nothing; ffmpeg's last lines follow |
+| `session N: retrying with yt-dlp's downloader feeding ffmpeg` | the second way in |
+| `session N: *** ffmpeg (...) failed with code C ***` | ffmpeg exited before any video; its last lines follow |
+| `session N: *** STALL WATCHDOG ... ***` / `*** ffmpeg exited with code C mid-stream ***` | died or stalled while playing |
+
 ## Browsing (Home, YouTube, Twitch, search)
 
 The player page browses like a website. A bar stays at the top with Back,

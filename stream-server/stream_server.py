@@ -89,6 +89,10 @@ AUDIO_DELAY = 1.5               # audio is released this far behind the encoder,
 AUDIO_PREROLL = 0.25            # burst sent to a new audio client
 AUDIO_KEEP = 20.0               # seconds of PCM kept for late/polling clients
 SEG_KEEP = 30                   # segments kept on disk
+START_TIMEOUT = 20.0            # no first segment this long after ffmpeg started: the session is ended
+START_TIMEOUT_DIRECT = 10.0     # ... for a live link that can still be retried through yt-dlp's own downloader
+STALL_TIMEOUT = 30.0            # live only: no new segment for this long mid-stream
+LIVE_IO_TIMEOUT = 15.0          # live links: a network read that hangs this long is an error, not a wait
 RESUME_REWIND = 2.0             # resume this much before the saved position
 SAVE_EVERY = 5.0
 # Buffer-ahead playback (files and VOD links, when the player asks with buf=1):
@@ -1789,15 +1793,19 @@ def detect_encoder():
 
 
 def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, quality="720", fps=None, live=False, pace=True,
-              rends=None):
+              rends=None, pipe=False):
     fps = fps or CFG.fps
     re_flag = ["-re"] if pace else []       # buffered sessions read as fast as they can encode
     qw, qh, qbr = PROFILES.get(quality, PROFILES["720"])
     if quality == "720":
         qbr = CFG.bitrate           # the --bitrate flag still tunes the default rung
-    cmd = ["ffmpeg", "-v", "error", "-nostdin"]
+    # warnings too: a live input that ffmpeg keeps waiting on says so only at this level
+    cmd = ["ffmpeg", "-v", "warning", "-nostdin"]
     amap = "0:a:0"
-    if plan and plan["kind"] == "link":
+    if pipe:
+        # the stream arrives on stdin from yt-dlp's own downloader (see Run._feeder_cmd)
+        cmd += ["-i", "pipe:0"]
+    elif plan and plan["kind"] == "link":
         # resolved page link: one input, or separate video + audio inputs,
         # all in this ONE process so both outputs still share a clock
         for inp in plan["inputs"]:
@@ -1808,6 +1816,8 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, quality="7
                 cmd += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in inp["headers"].items())]
             if inp.get("hls") and CFG.hls_picky:
                 cmd += ["-extension_picky", "0"]     # sites serve HLS parts without .ts names
+            if plan.get("live"):
+                cmd += ["-rw_timeout", str(int(LIVE_IO_TIMEOUT * 1e6))]
             if offset > 0:
                 cmd += ["-ss", f"{offset:.3f}"]
             cmd += re_flag + ["-i", inp["url"]]
@@ -1872,6 +1882,9 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, quality="7
     return cmd
 
 
+_ingest_pref = {}       # source key -> "yt-dlp" once only the piped path delivered video for it
+
+
 class Run:
     """One decode session: one ffmpeg process, its segments and its PCM."""
 
@@ -1907,6 +1920,10 @@ class Run:
         self.mjpeg = None
         self._scanner = None
         self.started = time.time()
+        self.errtail = deque(maxlen=60)     # last lines ffmpeg (and yt-dlp, when it feeds) wrote to stderr
+        self.ingest = _ingest_pref.get(source, "direct")    # "direct": ffmpeg opens the source; "yt-dlp": yt-dlp downloads, ffmpeg reads the pipe
+        self.stalled = None         # "start" / "stream": ended by the watchdog
+        self.t_seg = None           # wall time the newest complete segment was seen
         # -- buffer-ahead (see ENC_AHEAD): the encoder runs ahead of the viewer
         self.buffered = bool(buffered) and session_buffered(source)
         self.seg_keep = BUF_SEG_KEEP if self.buffered else SEG_KEEP
@@ -1927,7 +1944,7 @@ class Run:
             return
         fresh = plan["kind"] != "link" or time.time() - plan["resolved_at"] < 30
         code, err = self._attempts(plan)
-        if (code != 0 and not self.stopped and self.latest < 0 and not fresh):
+        if (code != 0 and not self.stopped and self.latest < 0 and not fresh and self.ingest == "direct"):
             # the cached media URL has gone stale: resolve once more and retry
             log(f"session {self.sid}: cached link failed ({err}); resolving again")
             try:
@@ -1935,7 +1952,7 @@ class Run:
                 code, err = self._attempts(plan)
             except SourceError as e:
                 code, err = 1, str(e)
-        if code != 0 and self.latest < 0 and plan["kind"] == "link":
+        if code != 0 and self.latest < 0 and plan["kind"] == "link" and not self.stalled:
             last = (err or "").strip().splitlines()[-1:] or ["no details"]
             err = "Could not play that link: the site did not deliver the stream (" + last[0][:200] + ")"
         self.exited = True
@@ -1968,47 +1985,142 @@ class Run:
         if self._scanner is None:
             self._scanner = threading.Thread(target=self._scan_loop, daemon=True)
             self._scanner.start()
+        # A live page link with one HLS input can also be pulled by yt-dlp itself and
+        # piped in: the second try when ffmpeg's own HLS reader gets nothing out of it.
+        can_pipe = bool(plan["kind"] == "link" and plan.get("live") and CFG.ytdlp and len(plan["inputs"]) == 1
+                        and plan["inputs"][0].get("hls"))
+        live = self.live or (is_url(self.source) and not self.duration) or self.source is None
         code, err = 1, None
         for encoder, with_audio in variants:
             if self.stopped:
                 break
             self.encoder, self.has_audio = encoder, with_audio
-            errlog = os.path.join(self.segdir, "ffmpeg.log")
-            live = self.live or (is_url(self.source) and not self.duration) or self.source is None
-            cmd = build_cmd(self.source, self.offset, self.segdir, encoder, with_audio, plan,
-                            self.quality, fps=self.fps, live=live, pace=not self.buffered, rends=self.rends)
-            try:
-                with open(errlog, "wb") as ef:
-                    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=ef,
-                                            stdout=subprocess.PIPE if with_audio else subprocess.DEVNULL)
-            except OSError as e:
-                err = f"cannot start ffmpeg: {e}"
+            code, err = self._run_once(plan, live, pipe=self.ingest == "yt-dlp",
+                                       limit=START_TIMEOUT_DIRECT if can_pipe and self.ingest == "direct" else START_TIMEOUT)
+            if self.stalled == "start" and can_pipe and self.ingest == "direct" and not self.stopped:
+                log(f"session {self.sid}: retrying with yt-dlp's downloader feeding ffmpeg")
+                self.ingest, self.stalled = "yt-dlp", None
+                code, err = self._run_once(plan, live, pipe=True, limit=START_TIMEOUT)
+            if self.stalled:
+                last = (err or "").strip().splitlines()[-1:] or ["ffmpeg printed nothing"]
+                waited = START_TIMEOUT if self.stalled == "start" else STALL_TIMEOUT
+                err = (f"The stream did not start: no video arrived within {waited:.0f} seconds"
+                       if self.stalled == "start" else
+                       f"The stream stalled: no new video for {waited:.0f} seconds") + f" ({last[0][:200]})"
+                code = code or 1
                 break
-            with self.cond:
-                self.proc = proc
-                self.held = False
-                self.abuf = bytearray()
-                self.abase = self.atotal = 0
-                self.aeof = False
-                if self.stopped:
-                    proc.kill()
-            pump = self._audio_loop if with_audio else self._silence_loop
-            at = threading.Thread(target=pump, args=(proc,), daemon=True)
-            at.start()
-            code = proc.wait()
-            at.join(timeout=5)
-            try:
-                with open(errlog, "rb") as ef:
-                    err = ef.read()[-500:].decode("utf-8", "replace").strip() or None
-            except OSError:
-                err = None
             if self.stopped or code == 0:
                 break
             time.sleep(0.15)        # let the scanner catch up before judging
             if self.latest >= 0:
+                self._log_tail(f"ffmpeg exited with code {code} mid-stream")
                 break
-            log(f"session {self.sid}: ffmpeg ({encoder}, audio={with_audio}) failed: {err}")
+            self._log_tail(f"ffmpeg ({encoder}, audio={with_audio}, input {self.ingest}) failed with code {code}")
         return code, err
+
+    def _feeder_cmd(self):
+        return ([CFG.ytdlp, "--ignore-config", "--no-playlist", "--no-warnings", "--no-progress", "-q",
+                 "-f", YTDLP_FORMAT] + _cookie_args() + ["-o", "-", "--", self.source])
+
+    def _err_reader(self, stream, prefix=""):
+        try:
+            for raw in iter(stream.readline, b""):
+                line = raw.decode("utf-8", "replace").rstrip()
+                if line:
+                    self.errtail.append(prefix + line[:400])
+        except (OSError, ValueError):
+            pass
+
+    def _tail(self, n=12):
+        return list(self.errtail)[-n:]
+
+    def _log_tail(self, what, n=12):
+        """One prominent block in server.log: what happened and what ffmpeg last said."""
+        tail = self._tail(n)
+        log(f"session {self.sid}: *** {what} ***" + ("".join("\n    | " + l for l in tail) if tail
+                                                    else "\n    | (ffmpeg printed nothing)"))
+
+    def _watch(self, proc, live, limit):
+        """Start watchdog, then (live only) the stall watchdog. Ends the process; _attempts reports."""
+        t0 = time.time()
+        noted = False
+        while proc.poll() is None and not self.stopped:
+            now = time.time()
+            if self.latest < 0:
+                if not noted and now - t0 >= 5:
+                    noted = True
+                    self._log_tail(f"no segment yet, {now - t0:.0f}s after ffmpeg started ({self.encoder}, input {self.ingest})", 6)
+                if now - t0 >= limit and not self.held:
+                    self.stalled = "start"
+                    self._log_tail(f"START WATCHDOG: no first segment after {now - t0:.0f}s "
+                                   f"({self.encoder}, input {self.ingest}); ending ffmpeg")
+                    break
+            else:
+                if noted != "first":
+                    noted = "first"
+                    if self.ingest == "yt-dlp":
+                        _ingest_pref[self.source] = "yt-dlp"     # restarts of this stream go straight there
+                    tail = self._tail(4)
+                    log(f"session {self.sid}: first segment {now - t0:.1f}s after ffmpeg started "
+                        f"({self.encoder}, input {self.ingest})"
+                        + ("; ffmpeg said: " + " / ".join(tail) if tail else ""))
+                if live and not self.held and self.t_seg and now - self.t_seg >= STALL_TIMEOUT:
+                    self.stalled = "stream"
+                    self._log_tail(f"STALL WATCHDOG: no new segment for {now - self.t_seg:.0f}s; ending ffmpeg")
+                    break
+            time.sleep(0.25)
+        if self.stalled:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+    def _run_once(self, plan, live, pipe, limit):
+        """One ffmpeg process from start to exit. Returns (exit code, stderr tail)."""
+        self.errtail.clear()
+        cmd = build_cmd(self.source, self.offset, self.segdir, self.encoder, self.has_audio, plan,
+                        self.quality, fps=self.fps, live=live, pace=not self.buffered and not pipe,
+                        rends=self.rends, pipe=pipe)
+        feeder = None
+        try:
+            if pipe:
+                feeder = subprocess.Popen(self._feeder_cmd(), stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                threading.Thread(target=self._err_reader, args=(feeder.stderr, "yt-dlp: "), daemon=True).start()
+            proc = subprocess.Popen(cmd, stdin=feeder.stdout if feeder else subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                    stdout=subprocess.PIPE if self.has_audio else subprocess.DEVNULL)
+            if feeder:
+                feeder.stdout.close()       # ffmpeg holds the read end now
+        except OSError as e:
+            if feeder:
+                feeder.kill()
+            return 1, f"cannot start ffmpeg: {e}"
+        et = threading.Thread(target=self._err_reader, args=(proc.stderr,), daemon=True)
+        et.start()
+        with self.cond:
+            self.proc = proc
+            self.held = False
+            self.abuf = bytearray()
+            self.abase = self.atotal = 0
+            self.aeof = False
+            if self.stopped:
+                proc.kill()
+        pump = self._audio_loop if self.has_audio else self._silence_loop
+        at = threading.Thread(target=pump, args=(proc,), daemon=True)
+        at.start()
+        wt = threading.Thread(target=self._watch, args=(proc, live, limit), daemon=True)
+        wt.start()
+        code = proc.wait()
+        if feeder:
+            try:
+                feeder.kill()
+            except OSError:
+                pass
+            feeder.wait()
+        at.join(timeout=5)
+        et.join(timeout=2)
+        wt.join(timeout=2)
+        return code, "\n".join(self._tail(8))[-500:].strip() or None
 
     def _finish(self, code, err):
         with self.cond:
@@ -2071,6 +2183,7 @@ class Run:
                     self.segs[idx] = (path, self.frames, nframes)
                     self.frames += nframes
                     self.latest = max(self.latest, idx)
+                    self.t_seg = time.time()
                     old = [i for i in self.segs if i < self.latest - self.seg_keep]
                     for i in old:
                         for h in self.rends:
@@ -2408,6 +2521,7 @@ class Controller:
                 "ytdlp": bool(CFG.ytdlp),
                 "picks": bool(CFG.ytdlp) and bool(CFG.cookies or CFG.browser_cookies or os.path.isfile(PICKS_FILE)),
                 "encoder": run.encoder if run else CFG.encoder,
+                "ingest": run.ingest if run else None,
                 "mjpeg": bool(run and run.mjpeg and not run.mjpeg.dead),
                 "rends": run.rends if run else [PRIMARY],
                 "buffered": bool(run and run.buffered),
