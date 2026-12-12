@@ -350,8 +350,8 @@ DRM_SERVICES = [
     ("netflix.com", "Netflix", "https://www.netflix.com"),
     ("disneyplus.com", "Disney+", "https://www.disneyplus.com"),
     ("hulu.com", "Hulu", "https://www.hulu.com"),
-    ("max.com", "Max", "https://www.max.com"),
-    ("hbomax.com", "Max", "https://www.max.com"),
+    ("max.com", "HBO Max", "https://www.max.com"),
+    ("hbomax.com", "HBO Max", "https://www.max.com"),
     ("primevideo.com", "Prime Video", "https://www.primevideo.com"),
     ("tv.apple.com", "Apple TV+", "https://tv.apple.com"),
     ("tv.youtube.com", "YouTube TV", "https://tv.youtube.com"),
@@ -367,7 +367,7 @@ DRM_SERVICES = [
 ]
 # The player's "Services" row: these, in this order, each opening the service's own
 # web player (the same address /play hands back as open_url). Never restreamed.
-SERVICE_SHELF = ("Netflix", "Disney+", "Max", "Hulu", "Prime Video", "Apple TV+", "Peacock", "Paramount+")
+SERVICE_SHELF = ("Netflix", "Disney+", "HBO Max", "Hulu", "Prime Video", "Apple TV+", "Peacock", "Paramount+")
 
 
 def service_shelf():

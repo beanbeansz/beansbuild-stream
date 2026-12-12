@@ -1917,7 +1917,7 @@
   // Services: subscription apps whose video is copy-protected. This server never
   // restreams them; a tile opens the service's own web player, the same address
   // /play hands back as open_url when one of their links is pasted.
-  var SVC_LOOK = { "Netflix": ["#141414", "#e50914"], "Disney+": ["#0e1c3d", "#fff"], "Max": ["#0b1fb8", "#fff"], "Hulu": ["#1ce783", "#0b0c0f"],
+  var SVC_LOOK = { "Netflix": ["#141414", "#e50914"], "Disney+": ["#0e1c3d", "#fff"], "HBO Max": ["#0b1fb8", "#fff"], "Hulu": ["#1ce783", "#0b0c0f"],
                    "Prime Video": ["#00a8e1", "#fff"], "Apple TV+": ["#000", "#fff"], "Peacock": ["#16161a", "#fff"], "Paramount+": ["#0064ff", "#fff"] };
   function leaveTo(name, url) {
     $("leavingText").textContent = "Opening " + name + "…";
@@ -1927,7 +1927,7 @@
   window.addEventListener("pageshow", function () { $("leaving").classList.add("hidden"); });   // back from the service
   function drawServices(list) {
     var S = home.secs.services;
-    list = (list || []).filter(function (v) { return v && v.name && /^https:\/\//.test(v.url || ""); });
+    list = (Array.isArray(list) ? list : []).filter(function (v) { return v && v.name && /^https:\/\//.test(v.url || ""); });
     S.body.innerHTML = "";
     if (!list.length) { S.root.classList.add("hidden"); return; }
     var row = mk("div", "svcrow");
@@ -2404,7 +2404,9 @@
     // recommendations and the Twitch channels he follows.
     var st = getJSON("/status.json").then(function (s) { state.account = !!s.account; state.ytdlp = s.ytdlp !== false; state.picks = !!s.picks; })
       .catch(function () { state.account = false; });
-    getJSON("/api/services").then(function (d) { drawServices(d.services); }).catch(function () {});
+    // An older server has no /api/services (404): the row then stays hidden, as it
+    // does for an empty or malformed list. It is never shown half-built.
+    getJSON("/api/services").then(function (d) { drawServices(d && d.services); }).catch(function () { drawServices(null); });
     await Promise.all([st, loadMe()]);
     refreshHome(false);
     // Home keeps itself current while it sits open.

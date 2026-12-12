@@ -140,7 +140,7 @@ works).
   position counts from when you joined, the player hides the scrub bar and
   the seek buttons and shows LIVE.
 - **Recent links** appear as tiles under the box, with their resume point.
-- **Copy-protected services.** Netflix, Disney+, Hulu, Max, Prime Video,
+- **Copy-protected services.** Netflix, Disney+, Hulu, HBO Max, Prime Video,
   Apple TV+, YouTube TV, Paramount+, Peacock, discovery+, Crunchyroll, ESPN,
   STARZ, Showtime, Spotify and Apple Music are recognised by domain and
   refused before yt-dlp runs: `/play` answers `422` with
@@ -414,11 +414,13 @@ and out over 60 ms instead of cutting.
 
 ### Services row
 
-Home has a Services row: Netflix, Disney+, Max, Hulu, Prime Video, Apple TV+,
+Home has a Services row: Netflix, Disney+, HBO Max, Hulu, Prime Video, Apple TV+,
 Peacock, Paramount+. These are DRM services. A tile shows a short hand-off
 screen and then opens the service's own website in the same tab; the browser's
 Back returns to Home. The server never fetches, proxies or restreams them.
 Whether a given service plays in the truck's browser is up to that service.
+If the server is older and has no `/api/services`, or the list comes back empty
+or malformed, the row is simply not shown.
 
 ## Measured
 
