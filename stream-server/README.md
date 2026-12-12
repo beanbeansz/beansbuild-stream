@@ -160,6 +160,65 @@ requests; an outdated yt-dlp is the usual cause of sudden failures. Seeking
 in a link is done by ffmpeg over HTTP and can take a few seconds longer than
 in a local file. Playlists play their first entry only.
 
+## Browsing (Home, YouTube, Twitch, search)
+
+The player page browses like a website. A bar stays at the top with Back,
+the title (tap it for Home), one search field and the tabs **Home**,
+**YouTube**, **Twitch** and **Library**. Every page opened goes on a stack:
+Back (the button, or the browser's own Back) returns to the page before
+it exactly as it was left, at the same scroll position, and the line under
+the bar (`Home › Twitch › Category › Channel`) jumps to any earlier page.
+Leaving the player returns to the page the video was picked from.
+
+- **Home** is never blank. In order, when they have content: Now playing,
+  Continue watching, Live from channels you follow (Twitch login), the
+  YouTube account Home feed (with cookies), Live on Twitch, the public
+  shelves Trending, Music, Gaming and News, the Library and saved links.
+  If the account feed is off, empty or failing, the public shelves carry
+  the page; if nothing at all loads, a "Ready to play" block with the test
+  pattern and a Try again button is shown.
+- **Search** covers both sites: YouTube channels, Twitch channels, Live on
+  Twitch and YouTube videos. A pasted `http(s)` link plays directly.
+- **Channel pages**: a YouTube channel has Videos and Live tabs; a Twitch
+  channel has Live and Videos (past broadcasts). Channel names and avatars
+  on every tile open them.
+- **Twitch** shows the top categories and the top live streams; a
+  category opens its live streams. No Twitch account is needed for this.
+
+### Twitch data and login
+
+Two sources, chosen automatically each time:
+
+1. No setup: Twitch's public web data (the same the twitch.tv site uses).
+2. With a file `twitch-app.json` next to `stream_server.py`: the official
+   Twitch API, and the **Log in with Twitch** button appears. The file is
+   read on each use, so no restart is needed when it is created.
+
+```json
+{"client_id": "…", "client_secret": "…",
+ "redirect_uri": "https://beanss-mac-mini.tailaa0dc8.ts.net/twitch/callback"}
+```
+
+Create the app at dev.twitch.tv/console (the account needs two-factor
+authentication): Register Your Application, OAuth Redirect URL exactly the
+`redirect_uri` above, Category "Website Integration", Client Type
+"Confidential". `chmod 600 twitch-app.json`. It is in `.gitignore`.
+
+Login is the standard redirect: `/twitch/login` sends the browser to
+Twitch (scope `user:read:follows` only), Twitch returns to
+`/twitch/callback`, the server swaps the code for a token and saves it in
+`twitch-token.json` (mode 600) next to the script. The token never reaches
+the page. It is refreshed when needed; Log out revokes and deletes it.
+`/twitch/callback` is the one address that answers without the `--token`
+cookie; it only accepts a one-time state the server issued minutes earlier.
+
+Lists are cached (live and categories 3 minutes, followed 90 seconds), so
+the page can be refreshed freely without many requests to Twitch.
+
+`python3 stream_server.py --twitch-check` prints which source is in use
+and tries live, categories, search (and followed, when logged in), then
+exits. Run it once after installing to confirm Twitch answers.
+
 ## YouTube browsing
 
 The library has a **YouTube** button. It opens a search view: one large
@@ -205,6 +264,14 @@ All need the cookie (or `?k=<token>`) when `--token` is set; otherwise `401`.
 | `/stop?t=SEC` | pause: stop decoding now, remember SEC |
 | `/api/library` | `{media, items: [{name, src, folder, size, mtime, position, duration, updated}], links: [{name, src, host, position, duration, live, updated}], link_support, now}` |
 | `/api/ytsearch?q=Q` | `{query, results: [{id, url, title, channel, duration, live, thumbnail, position}], cached}`. `duration` is `null` for live results; `position` is the saved resume point |
+| `/api/ytchannel?channel=C&tab=videos\|streams` | a YouTube channel's uploads or live streams. `C` is `@handle` or a `UC…` id (`c=` still works for other callers; the player's own `c` is its viewer id) |
+| `/api/twitch/live` `?game=ID` | top live streams, or those of one category: `{source, streams: [{login, name, title, game, game_id, viewers, thumbnail, avatar, url}], game}` |
+| `/api/twitch/games` | top categories `{source, games: [{id, name, box}]}` |
+| `/api/twitch/search?q=Q` | Twitch channels, live ones with their stream |
+| `/api/twitch/followed` | live channels the logged-in account follows; `401` with code `twitch_app` or `twitch_login` otherwise |
+| `/api/twitch/me` | `{configured, logged_in, source, user, redirect_uri}`, never a secret |
+| `/api/twitch/logout` | forget and revoke the Twitch login (needs the `X-BB-Req: 1` header) |
+| `/twitch/login`, `/twitch/callback` | the Twitch login redirect, see Twitch data and login |
 | `/thumb?src=S` | JPEG poster for a title (cached in `.thumbs/`) |
 | `/seg?i=N&s=SESSION` | H.264 segment N |
 | `/audio?s=SESSION&d=DELAY` | PCM stream; add `poll=1&from=BYTE` for polling |

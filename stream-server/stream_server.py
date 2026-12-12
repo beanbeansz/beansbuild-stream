@@ -24,6 +24,13 @@ Endpoints (all but /login need the token when --token is set):
                         remember the position
   /api/library          JSON list of the --media folder
   /api/twitch?c=NAME    a Twitch channel: live state and past broadcasts
+  /api/twitch/live      top live streams (game=ID: one category)
+  /api/twitch/games     top categories
+  /api/twitch/search?q= channels matching a search, with their live stream
+  /api/twitch/followed  live streams the owner follows (after Twitch login)
+  /api/twitch/me        Twitch setup state (never any secret)
+  /twitch/login         start "Log in with Twitch" (needs twitch-app.json)
+  /twitch/callback      where Twitch sends the browser back
                         (channel=NAME also works; the player uses that)
   /thumb?src=S          JPEG poster for a library title
   /seg?i=N&s=SESSION    H.264 segment N (long-polls ~2 s for the next one)
@@ -54,6 +61,8 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -525,7 +534,7 @@ YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 SEARCH_MAX = 30                 # results returned
 SEARCH_TTL = 300                # identical queries are answered from memory this long
 _searches = {}                  # normalised query -> (time, results)
-_search_lock = threading.Lock()
+_search_lock = threading.BoundedSemaphore(3)    # a few at once: a typed search never queues behind the home shelves
 
 
 def _yt_results(info, limit):
@@ -736,6 +745,11 @@ def yt_channel(cid, tab):
     if r.returncode != 0:
         lines = [l for l in r.stderr.decode("utf-8", "replace").splitlines() if l.strip()]
         msg = re.sub(r"^ERROR:\s*", "", lines[-1]) if lines else "yt-dlp failed"
+        if "does not have a" in msg and " tab" in msg:
+            # a channel that never streamed has no Live tab at all: that is an
+            # empty list, not a failure
+            log(f"youtube channel {cid} {tab}: the channel has no such tab")
+            return {"id": cid, "name": "", "results": []}, False
         raise SourceError(502, "The channel could not be loaded: " + msg[:300], code="feed_failed")
     try:
         info = json.loads(r.stdout)
@@ -951,6 +965,474 @@ def twitch_response(name):
     for v in feed["videos"]:        # resume points are added fresh, not cached
         videos.append(dict(v, position=POS.get(v["url"]).get("position", 0.0)))
     return dict(feed, videos=videos, cached=cached)
+
+
+# ---------------------------------------------------------------- Twitch browse and login
+# Who is live, top categories, channel search, and the owner's followed
+# channels. Two sources:
+#   helix  Twitch's official API. Used when twitch-app.json (the owner's
+#          Twitch developer app: client id and secret) sits next to this
+#          script. Needed for "Log in with Twitch".
+#   web    Twitch's public web data (the same GraphQL service twitch.tv and
+#          yt-dlp read, no account, no key). Used when there is no app file.
+# Nothing here is sent to the page except the lists themselves: the app
+# secret and the owner's login token stay in files next to this script.
+
+TW_APP_FILE = os.path.join(HERE, "twitch-app.json")        # written by the owner, once
+TW_TOKEN_FILE = os.path.join(HERE, "twitch-token.json")    # written here after "Log in with Twitch"
+TW_GQL = "https://gql.twitch.tv/gql"
+TW_WEB_CLIENT = "kimne78kx3ncx6brgo4mv6wki5h1ko"           # twitch.tv's own public web client id
+TW_HELIX = "https://api.twitch.tv/helix"
+TW_ID = "https://id.twitch.tv/oauth2"
+TW_LIVE_TTL = 180               # live lists and categories are answered from memory this long
+TW_LIVE_MAX = 40
+TW_SCOPE = "user:read:follows"
+_tw_cache = {}                  # key -> (time, payload)
+_tw_cache_lock = threading.Lock()
+_tw_fetch_locks = {}
+_tw_app_token = {"token": None, "until": 0, "for": None}
+_tw_states = {}                 # login state -> (time, next)
+_tw_token_lock = threading.Lock()
+
+
+def _tw_http(method, url, headers=None, form=None, body=None, timeout=12):
+    """One HTTPS call to Twitch. Returns (status, parsed JSON or {})."""
+    data = None
+    h = {"Accept": "application/json", "User-Agent": _UA}
+    h.update(headers or {})
+    if form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        h["Content-Type"] = "application/x-www-form-urlencoded"
+    elif body is not None:
+        data = json.dumps(body).encode()
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=h)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw, status = r.read(), r.status
+    except urllib.error.HTTPError as e:
+        raw, status = e.read(), e.code
+    except Exception as e:
+        raise SourceError(502, f"Twitch could not be reached: {e}", code="twitch_failed")
+    try:
+        out = json.loads(raw.decode("utf-8", "replace") or "{}")
+    except ValueError:
+        out = {}
+    return status, out
+
+
+def tw_app():
+    """The owner's Twitch developer app, or None. Read each time (it is a
+    tiny file), so the features that need it switch on when it appears."""
+    try:
+        with open(TW_APP_FILE) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    cid, sec = str(d.get("client_id") or "").strip(), str(d.get("client_secret") or "").strip()
+    if not cid or not sec or "PASTE" in cid.upper() or "PASTE" in sec.upper():
+        return None
+    return {"client_id": cid, "client_secret": sec, "redirect_uri": str(d.get("redirect_uri") or "").strip()}
+
+
+def _tw_private_write(path, obj):
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(obj, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def _tw_app_bearer(app):
+    """App access token (client credentials), kept in memory until it expires."""
+    t = _tw_app_token
+    if t["token"] and t["for"] == app["client_id"] and time.time() < t["until"]:
+        return t["token"]
+    status, res = _tw_http("POST", TW_ID + "/token", form={
+        "client_id": app["client_id"], "client_secret": app["client_secret"], "grant_type": "client_credentials"})
+    if status != 200 or not res.get("access_token"):
+        raise SourceError(502, "Twitch did not accept the app details in twitch-app.json "
+                               f"(HTTP {status}: {str(res.get('message') or '')[:120]}).", code="twitch_app")
+    t.update(token=res["access_token"], until=time.time() + max(60, int(res.get("expires_in") or 3600) - 300),
+             **{"for": app["client_id"]})
+    return t["token"]
+
+
+def _helix(app, path, params, bearer=None):
+    url = TW_HELIX + path + ("?" + urllib.parse.urlencode(params, doseq=True) if params else "")
+    for attempt in (0, 1):
+        tok = bearer or _tw_app_bearer(app)
+        status, res = _tw_http("GET", url, headers={"Authorization": "Bearer " + tok, "Client-Id": app["client_id"]})
+        if status == 401 and not bearer and attempt == 0:
+            _tw_app_token["token"] = None       # expired early: get a new one, once
+            continue
+        break
+    if status == 401:
+        raise SourceError(401, "Twitch no longer accepts the saved login.", code="twitch_login")
+    if status != 200:
+        raise SourceError(502, f"Twitch answered HTTP {status}: {str(res.get('message') or '')[:160]}",
+                          code="twitch_failed")
+    return res
+
+
+def _gql(query, variables=None):
+    status, res = _tw_http("POST", TW_GQL, headers={"Client-ID": TW_WEB_CLIENT},
+                           body={"query": query, "variables": variables or {}})
+    errs = res.get("errors") if isinstance(res, dict) else None
+    data = res.get("data") if isinstance(res, dict) else None
+    if status != 200 or not isinstance(data, dict):
+        why = (errs[0].get("message") if isinstance(errs, list) and errs and isinstance(errs[0], dict) else "") or f"HTTP {status}"
+        log(f"twitch web data refused a request: {why}")
+        raise SourceError(502, "Twitch's public data did not answer as expected (" + str(why)[:160] + ").",
+                          code="twitch_failed")
+    if errs:
+        log(f"twitch web data: partial answer ({str(errs[0])[:200]})")
+    return data
+
+
+def _tw_size(url, w, h):
+    if not is_url(url):
+        return None
+    return re.sub(r"%?\{width\}", str(w), re.sub(r"%?\{height\}", str(h), url))
+
+
+def _tw_stream(login, name, title, game, game_id, viewers, thumb, avatar=None):
+    login = str(login or "").lower()
+    if not TW_NAME.match(login):
+        return None
+    return {"login": login, "name": name or login, "title": (title or "").strip() or f"{name or login} is live",
+            "game": game or "", "game_id": str(game_id or ""),
+            "viewers": viewers if isinstance(viewers, int) else None,
+            "thumbnail": _tw_size(thumb, 640, 360) or f"https://static-cdn.jtvnw.net/previews-ttv/live_user_{login}-640x360.jpg",
+            "avatar": avatar if is_url(avatar) else None, "url": "https://www.twitch.tv/" + login}
+
+
+def _helix_streams(rows):
+    out = []
+    for s in rows or []:
+        if isinstance(s, dict) and s.get("type", "live") == "live":
+            st = _tw_stream(s.get("user_login"), s.get("user_name"), s.get("title"), s.get("game_name"),
+                            s.get("game_id"), s.get("viewer_count"), s.get("thumbnail_url"))
+            if st:
+                out.append(st)
+    return out
+
+
+_GQL_STREAM = """id title viewersCount previewImageURL(width: 640, height: 360)
+  broadcaster { login displayName profileImageURL(width: 150) }
+  game { id name displayName }"""
+
+
+def _gql_streams(edges):
+    out = []
+    for e in edges or []:
+        n = e.get("node") if isinstance(e, dict) else None
+        if not isinstance(n, dict):
+            continue
+        b, g = n.get("broadcaster") or {}, n.get("game") or {}
+        st = _tw_stream(b.get("login"), b.get("displayName"), n.get("title"), g.get("displayName") or g.get("name"),
+                        g.get("id"), n.get("viewersCount"), n.get("previewImageURL"), b.get("profileImageURL"))
+        if st:
+            out.append(st)
+    return out
+
+
+def _tw_cached(key, ttl, fetch):
+    """Answer from memory while fresh; otherwise one fetch at a time per key."""
+    with _tw_cache_lock:
+        hit = _tw_cache.get(key)
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1], True
+        lock = _tw_fetch_locks.setdefault(key, threading.Lock())
+    with lock:
+        with _tw_cache_lock:
+            hit = _tw_cache.get(key)
+            if hit and time.time() - hit[0] < ttl:
+                return hit[1], True
+        payload = fetch()
+        with _tw_cache_lock:
+            if len(_tw_cache) >= 80:
+                for k in sorted(_tw_cache, key=lambda k: _tw_cache[k][0])[:20]:
+                    _tw_cache.pop(k, None)
+                    _tw_fetch_locks.pop(k, None)
+            _tw_cache[key] = (time.time(), payload)
+        return payload, False
+
+
+def twitch_live(game_id=""):
+    """Top live streams right now, or the top streams of one category."""
+    game_id = (game_id or "").strip()
+    if game_id and not re.match(r"^\d{1,12}$", game_id):
+        raise SourceError(400, "That is not a Twitch category.", code="bad_game")
+    app = tw_app()
+
+    def fetch():
+        game = None
+        if app:
+            params = {"first": TW_LIVE_MAX}
+            if game_id:
+                params["game_id"] = game_id
+            streams = _helix_streams(_helix(app, "/streams", params).get("data"))
+            if game_id:
+                rows = _helix(app, "/games", {"id": game_id}).get("data") or []
+                if rows:
+                    game = {"id": game_id, "name": rows[0].get("name") or "", "box": _tw_size(rows[0].get("box_art_url"), 285, 380)}
+        elif game_id:
+            d = _gql("query($id: ID!, $n: Int!) { game(id: $id) { id name displayName boxArtURL(width: 285, height: 380) "
+                     "streams(first: $n) { edges { node { %s } } } } }" % _GQL_STREAM, {"id": game_id, "n": TW_LIVE_MAX})
+            g = d.get("game") or {}
+            streams = _gql_streams((g.get("streams") or {}).get("edges"))
+            if g:
+                game = {"id": game_id, "name": g.get("displayName") or g.get("name") or "", "box": g.get("boxArtURL")}
+        else:
+            d = _gql("query($n: Int!) { streams(first: $n) { edges { node { %s } } } }" % _GQL_STREAM, {"n": TW_LIVE_MAX})
+            streams = _gql_streams((d.get("streams") or {}).get("edges"))
+        streams.sort(key=lambda s: -(s["viewers"] or 0))
+        log(f"twitch live{' category ' + game_id if game_id else ''}: {len(streams)} streams ({'helix' if app else 'web'})")
+        return {"source": "helix" if app else "web", "game": game, "streams": streams}
+
+    payload, cached = _tw_cached(("live", game_id, bool(app)), TW_LIVE_TTL, fetch)
+    return dict(payload, cached=cached)
+
+
+def twitch_games():
+    """Top categories by viewers right now."""
+    app = tw_app()
+
+    def fetch():
+        games = []
+        if app:
+            for g in _helix(app, "/games/top", {"first": 30}).get("data") or []:
+                if isinstance(g, dict) and g.get("id"):
+                    games.append({"id": str(g["id"]), "name": g.get("name") or "", "viewers": None,
+                                  "box": _tw_size(g.get("box_art_url"), 285, 380)})
+        else:
+            d = _gql("query { games(first: 30) { edges { node { id name displayName viewersCount "
+                     "boxArtURL(width: 285, height: 380) } } } }")
+            for e in (d.get("games") or {}).get("edges") or []:
+                g = e.get("node") if isinstance(e, dict) else None
+                if isinstance(g, dict) and g.get("id"):
+                    games.append({"id": str(g["id"]), "name": g.get("displayName") or g.get("name") or "",
+                                  "viewers": g.get("viewersCount") if isinstance(g.get("viewersCount"), int) else None,
+                                  "box": g.get("boxArtURL") if is_url(g.get("boxArtURL")) else None})
+        log(f"twitch categories: {len(games)} ({'helix' if app else 'web'})")
+        return {"source": "helix" if app else "web", "games": games}
+
+    payload, cached = _tw_cached(("games", bool(app)), TW_LIVE_TTL, fetch)
+    return dict(payload, cached=cached)
+
+
+def twitch_search(query):
+    """Channels matching a search, live ones first with what they are streaming."""
+    q = " ".join((query or "").split())[:100]
+    if not q:
+        raise SourceError(400, "Type something to search for.", code="bad_query")
+    app = tw_app()
+
+    def fetch():
+        chans = []
+        if app:
+            for c in _helix(app, "/search/channels", {"query": q, "first": 20}).get("data") or []:
+                login = str(c.get("broadcaster_login") or "").lower()
+                if not TW_NAME.match(login):
+                    continue
+                live = bool(c.get("is_live"))
+                chans.append({"login": login, "name": c.get("display_name") or login,
+                              "avatar": c.get("thumbnail_url") if is_url(c.get("thumbnail_url")) else None,
+                              "live": live, "followers": None,
+                              "stream": _tw_stream(login, c.get("display_name"), c.get("title"), c.get("game_name"),
+                                                   c.get("game_id"), None, None) if live else None})
+        else:
+            d = _gql("query($q: String!) { searchFor(userQuery: $q, platform: \"web\", options: {targets: [{index: CHANNEL}]}) "
+                     "{ channels { edges { item { ... on User { id login displayName profileImageURL(width: 150) "
+                     "followers { totalCount } stream { %s } } } } } } }" % _GQL_STREAM, {"q": q})
+            for e in ((d.get("searchFor") or {}).get("channels") or {}).get("edges") or []:
+                u = e.get("item") if isinstance(e, dict) else None
+                login = str((u or {}).get("login") or "").lower()
+                if not TW_NAME.match(login):
+                    continue
+                s = u.get("stream")
+                st = None
+                if isinstance(s, dict):
+                    g = s.get("game") or {}
+                    st = _tw_stream(login, u.get("displayName"), s.get("title"), g.get("displayName") or g.get("name"),
+                                    g.get("id"), s.get("viewersCount"), s.get("previewImageURL"), u.get("profileImageURL"))
+                fol = (u.get("followers") or {}).get("totalCount")
+                chans.append({"login": login, "name": u.get("displayName") or login,
+                              "avatar": u.get("profileImageURL") if is_url(u.get("profileImageURL")) else None,
+                              "live": st is not None, "followers": fol if isinstance(fol, int) else None, "stream": st})
+        exact = q.lower().replace(" ", "")
+        chans.sort(key=lambda c: (c["login"] != exact, not c["live"]))      # stable: Twitch's own order otherwise
+        log(f"twitch search {q!r}: {len(chans)} channels ({'helix' if app else 'web'})")
+        return {"source": "helix" if app else "web", "channels": chans[:20]}
+
+    payload, cached = _tw_cached(("search", q.lower(), bool(app)), TW_LIVE_TTL, fetch)
+    return dict(payload, query=q, cached=cached)
+
+
+# -- the owner's Twitch login (OAuth authorization code flow)
+
+def _tw_token_read():
+    try:
+        with open(TW_TOKEN_FILE) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) and d.get("access_token") else None
+    except (OSError, ValueError):
+        return None
+
+
+def twitch_me(host=""):
+    """What the page may know about the Twitch setup: no secrets, no tokens."""
+    app, tok = tw_app(), _tw_token_read()
+    logged = bool(app and tok and tok.get("client_id") == app["client_id"])
+    return {"configured": bool(app), "logged_in": logged, "source": "helix" if app else "web",
+            "user": {"login": tok.get("login") or "", "name": tok.get("name") or tok.get("login") or ""} if logged else None,
+            "redirect_uri": _tw_redirect(app, host) if app else None}
+
+
+def _tw_redirect(app, host):
+    return app.get("redirect_uri") or f"https://{host}/twitch/callback"
+
+
+def twitch_login_url(host, nxt):
+    app = tw_app()
+    if not app:
+        raise SourceError(503, "Twitch login is not set up yet: the file twitch-app.json is missing on the Mac.",
+                          code="twitch_app")
+    now = time.time()
+    for k in [k for k, v in _tw_states.items() if now - v[0] > 900]:
+        _tw_states.pop(k, None)
+    if len(_tw_states) > 50:
+        _tw_states.clear()
+    state = hashlib.sha256(os.urandom(32)).hexdigest()
+    _tw_states[state] = (now, nxt)
+    return TW_ID + "/authorize?" + urllib.parse.urlencode({
+        "response_type": "code", "client_id": app["client_id"], "redirect_uri": _tw_redirect(app, host),
+        "scope": TW_SCOPE, "state": state})
+
+
+def twitch_callback(host, q):
+    """Twitch sends the browser back here. Returns (ok, message, next)."""
+    state = q.get("state", [""])[0]
+    ent = _tw_states.pop(state, None) if state else None
+    if not ent or time.time() - ent[0] > 900:
+        return False, "This login link has expired. Go back to the player and tap Log in with Twitch again.", "/player"
+    nxt = ent[1]
+    if "error" in q:
+        return False, "Twitch login was cancelled.", nxt
+    app, code = tw_app(), q.get("code", [""])[0]
+    if not app or not code:
+        return False, "Twitch login could not be completed (the app file or the code is missing).", nxt
+    try:
+        status, res = _tw_http("POST", TW_ID + "/token", form={
+            "client_id": app["client_id"], "client_secret": app["client_secret"], "code": code,
+            "grant_type": "authorization_code", "redirect_uri": _tw_redirect(app, host)})
+        if status != 200 or not res.get("access_token"):
+            log(f"twitch login: token exchange refused (HTTP {status}: {str(res.get('message') or '')[:120]})")
+            return False, "Twitch did not complete the login (" + (str(res.get("message") or "") or f"HTTP {status}")[:120] + ").", nxt
+        me = (_helix(app, "/users", None, bearer=res["access_token"]).get("data") or [{}])[0]
+    except SourceError as e:
+        return False, str(e), nxt
+    if not me.get("id"):
+        return False, "Twitch did not say whose login this is. Try again.", nxt
+    with _tw_token_lock:
+        _tw_private_write(TW_TOKEN_FILE, {
+            "client_id": app["client_id"], "access_token": res["access_token"], "refresh_token": res.get("refresh_token"),
+            "expires_at": time.time() + int(res.get("expires_in") or 3600),
+            "user_id": str(me["id"]), "login": me.get("login") or "", "name": me.get("display_name") or ""})
+    with _tw_cache_lock:
+        _tw_cache.pop(("followed",), None)
+    log(f"twitch login: connected as {me.get('login')}")
+    return True, "", nxt
+
+
+def _tw_user_bearer(app, force=False):
+    """The owner's token, refreshed when it is about to expire."""
+    with _tw_token_lock:
+        tok = _tw_token_read()
+        if not tok or tok.get("client_id") != app["client_id"]:
+            raise SourceError(401, "Not logged in to Twitch.", code="twitch_login")
+        if not force and time.time() < float(tok.get("expires_at") or 0) - 120:
+            return tok
+        if not tok.get("refresh_token"):
+            raise SourceError(401, "The Twitch login has expired. Log in again.", code="twitch_login")
+        status, res = _tw_http("POST", TW_ID + "/token", form={
+            "client_id": app["client_id"], "client_secret": app["client_secret"],
+            "grant_type": "refresh_token", "refresh_token": tok["refresh_token"]})
+        if status != 200 or not res.get("access_token"):
+            if status in (400, 401):            # revoked or expired for good: forget it
+                try:
+                    os.unlink(TW_TOKEN_FILE)
+                except OSError:
+                    pass
+                raise SourceError(401, "The Twitch login has expired. Log in again.", code="twitch_login")
+            raise SourceError(502, f"Twitch could not renew the login (HTTP {status}).", code="twitch_failed")
+        tok.update(access_token=res["access_token"], refresh_token=res.get("refresh_token") or tok["refresh_token"],
+                   expires_at=time.time() + int(res.get("expires_in") or 3600))
+        _tw_private_write(TW_TOKEN_FILE, tok)
+        return tok
+
+
+def twitch_followed():
+    """Live streams from the channels the owner follows."""
+    app = tw_app()
+    if not app:
+        raise SourceError(401, "Twitch login is not set up yet.", code="twitch_app")
+
+    def fetch():
+        tok = _tw_user_bearer(app)
+        try:
+            res = _helix(app, "/streams/followed", {"user_id": tok["user_id"], "first": 100}, bearer=tok["access_token"])
+        except SourceError as e:
+            if e.extra.get("code") != "twitch_login":
+                raise
+            tok = _tw_user_bearer(app, force=True)      # the token died early: renew once
+            res = _helix(app, "/streams/followed", {"user_id": tok["user_id"], "first": 100}, bearer=tok["access_token"])
+        streams = _helix_streams(res.get("data"))
+        streams.sort(key=lambda s: -(s["viewers"] or 0))
+        log(f"twitch followed: {len(streams)} live")
+        return {"streams": streams}
+
+    payload, cached = _tw_cached(("followed",), 90, fetch)
+    return dict(payload, cached=cached)
+
+
+def twitch_logout():
+    app, tok = tw_app(), _tw_token_read()
+    if app and tok:
+        try:
+            _tw_http("POST", TW_ID + "/revoke", form={"client_id": app["client_id"], "token": tok["access_token"]}, timeout=8)
+        except SourceError:
+            pass
+    with _tw_token_lock:
+        try:
+            os.unlink(TW_TOKEN_FILE)
+        except OSError:
+            pass
+    with _tw_cache_lock:
+        _tw_cache.pop(("followed",), None)
+    log("twitch login: disconnected")
+    return twitch_me()
+
+
+def twitch_selfcheck():
+    """--twitch-check: try each list once and say what came back."""
+    app = tw_app()
+    print("source: " + ("helix (twitch-app.json found)" if app else "web (no twitch-app.json; public data)"))
+    for name, fn in (("live", lambda: len(twitch_live()["streams"])), ("categories", lambda: len(twitch_games()["games"])),
+                     ("search 'music'", lambda: len(twitch_search("music")["channels"]))):
+        try:
+            print(f"  {name}: ok, {fn()} results")
+        except SourceError as e:
+            print(f"  {name}: FAILED: {e}")
+    me = twitch_me()
+    print("login: " + (("connected as " + me["user"]["login"]) if me["logged_in"] else "not logged in"))
+    if me["logged_in"]:
+        try:
+            print(f"  followed live: ok, {len(twitch_followed()['streams'])} live")
+        except SourceError as e:
+            print(f"  followed live: FAILED: {e}")
 
 
 # ---------------------------------------------------------------- positions
@@ -1647,6 +2129,7 @@ class Controller:
                 "audio_rate": AUDIO_RATE, "audio_delay": AUDIO_DELAY,
                 "has_audio": run.has_audio if run else None,
                 "account": bool(CFG.cookies or CFG.browser_cookies),
+                "ytdlp": bool(CFG.ytdlp),
                 "encoder": run.encoder if run else CFG.encoder,
                 "mjpeg": bool(run and run.mjpeg and not run.mjpeg.dead),
                 "rends": run.rends if run else [PRIMARY],
@@ -2109,6 +2592,18 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(parsed.query)
         if path == "/login":
             return self._login(q)
+        if path == "/twitch/callback":
+            # Twitch sends the browser back here. The request is accepted on its
+            # one-time state value (made by /twitch/login, which needs the token),
+            # so it works even where the browser holds back the cookie.
+            if _auth_throttled():
+                return self._send(429, "too many attempts, wait a minute")
+            host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
+            ok, msg, nxt = twitch_callback(host, q)
+            if ok:
+                return self._send(302, headers={"Location": nxt})
+            _auth_failed()
+            return self._send(400, self._tw_page(msg, nxt), "text/html; charset=utf-8")
         ok = self._authed(q)
         if ok is None:
             return self._send(429, "too many attempts, wait a minute")
@@ -2158,7 +2653,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(e.code, e.as_json())
         elif path == "/api/ytchannel":
             try:
-                self._json(200, channel_response(q.get("c", [""])[0], q.get("tab", ["videos"])[0]))
+                # the player sends its viewer id as c= on every request, which used
+                # to replace the channel here; it now names the channel with channel=
+                self._json(200, channel_response((q.get("channel") or q.get("c") or [""])[0],
+                                                 q.get("tab", ["videos"])[0]))
             except SourceError as e:
                 self._json(e.code, e.as_json())
         elif path == "/api/twitch":
@@ -2168,6 +2666,37 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, twitch_response((q.get("channel") or q.get("c") or [""])[0]))
             except SourceError as e:
                 self._json(e.code, e.as_json())
+        elif path in ("/api/twitch/live", "/api/twitch/games", "/api/twitch/search", "/api/twitch/followed",
+                      "/api/twitch/me", "/api/twitch/logout"):
+            host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
+            try:
+                if path == "/api/twitch/live":
+                    out = twitch_live(q.get("game", [""])[0])
+                elif path == "/api/twitch/games":
+                    out = twitch_games()
+                elif path == "/api/twitch/search":
+                    out = twitch_search(q.get("q", [""])[0])
+                elif path == "/api/twitch/followed":
+                    out = twitch_followed()
+                elif path == "/api/twitch/logout":
+                    if not self._own_request(q):
+                        return self._json(403, {"error": "This request needs the X-BB-Req: 1 header (or k=TOKEN).",
+                                                "code": "need_header"})
+                    out = twitch_logout()
+                else:
+                    out = twitch_me(host)
+                self._json(200, out)
+            except SourceError as e:
+                self._json(e.code, e.as_json())
+        elif path == "/twitch/login":
+            host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
+            nxt = q.get("next", ["/player#twitch"])[0]
+            if not nxt.startswith("/") or nxt.startswith("//") or "\\" in nxt or "\r" in nxt or "\n" in nxt:
+                nxt = "/player#twitch"
+            try:
+                self._send(302, headers={"Location": twitch_login_url(host, nxt)})
+            except SourceError as e:
+                self._send(e.code, self._tw_page(str(e), "/player#twitch"), "text/html; charset=utf-8")
         elif path == "/thumb":
             self._thumb(q)
         elif path in ("/player", "/launcher/player.html"):
@@ -2186,9 +2715,19 @@ class Handler(BaseHTTPRequestHandler):
                 f"position: {s['position']}\nduration: {s['duration']}\n"
                 f"decoding: {'on' if s['decoding'] else 'idle (starts when a viewer connects)'}\n"
                 f"viewers: {s['viewers']}\nencoder: {s['encoder']}\n"
-                "endpoints: /player /status.json /play /stop /api/library /api/ytsearch /api/ytfeed /api/ytchannels /api/ytchannel /api/twitch /thumb /seg /frame.jpg /frames /audio /login\n"))
+                "endpoints: /player /status.json /play /stop /api/library /api/ytsearch /api/ytfeed /api/ytchannels /api/ytchannel /api/twitch /api/twitch/live /api/twitch/games /api/twitch/search /api/twitch/followed /api/twitch/me /thumb /seg /frame.jpg /frames /audio /login\n"))
         else:
             self._send(404, "not found")
+
+    @staticmethod
+    def _tw_page(msg, nxt):
+        esc = msg.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return ("<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+                "<title>Twitch login</title><body style=\"margin:0;background:#0b0b0c;color:#f5f5f4;font-family:-apple-system,"
+                "Segoe UI,Roboto,sans-serif;display:flex;flex-direction:column;gap:24px;align-items:center;justify-content:center;"
+                "height:100vh;padding:30px;text-align:center\"><div style=\"font-size:26px;font-weight:600;max-width:900px\">"
+                + esc + "</div><a href=\"" + nxt.replace("\"", "%22") + "\" style=\"font-size:22px;font-weight:600;padding:18px 34px;"
+                "border-radius:14px;background:#e11d48;color:#fff;text-decoration:none\">Back to the player</a></body>")
 
     def _login(self, q):
         k = q.get("k", [""])[0]
@@ -2449,7 +2988,12 @@ def main():
                     help="never run buffer-ahead sessions, even when the player asks (buf=1)")
     ap.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN",
                     help="allow a player page hosted on another origin (exact origin, repeatable)")
+    ap.add_argument("--twitch-check", action="store_true",
+                    help="try the Twitch lists once, print what came back, and exit")
     args = ap.parse_args()
+    if args.twitch_check:
+        twitch_selfcheck()
+        return
     if shutil.which("ffmpeg") is None:
         sys.exit("ffmpeg not found on PATH")
     if not 1 <= args.fps <= 60:
@@ -2536,6 +3080,10 @@ def main():
     else:
         log("account feeds: off (no cookies file or browser login configured); "
             "search and public videos only")
+    _me = twitch_me()
+    log("twitch: " + ("official API (twitch-app.json found); " + ("logged in as " + _me["user"]["login"] if _me["logged_in"]
+                                                                   else "owner not logged in yet")
+                      if _me["configured"] else "public web data (no twitch-app.json; Log in with Twitch is off)"))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

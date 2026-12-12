@@ -96,6 +96,59 @@
   #libNone { color: #a1a1aa; font-size: 18px; }
   #libFoot { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
 
+  /* ---- browsing: bar, tabs, pages, shelves ---- */
+  #library { padding-top: 0; }
+  #bar { position: sticky; top: 0; z-index: 5; background: #0b0b0c; margin: 0 calc(-1 * clamp(18px, 4vw, 56px)); padding: 18px clamp(18px, 4vw, 56px) 12px; border-bottom: 1px solid #1f1f23; }
+  #barTop { display: flex; align-items: center; gap: 16px; }
+  #navTitle { font-size: 26px; font-weight: 650; margin: 0; letter-spacing: .01em; white-space: nowrap; cursor: pointer; }
+  #barTop #ytForm { flex: 1; min-width: 0; }
+  #ytForm input, #ytForm .pill { height: 64px; font-size: 22px; }
+  #navTabs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+  #navTabs .pill, .subtabs .pill { height: 56px; font-size: 19px; border-radius: 14px; }
+  #navTabs .pill.on, .subtabs .pill.on { background: #f5f5f4; color: #09090b; border-color: #f5f5f4; }
+  #navTabs #libStatus { margin-left: auto; }
+  #crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 10px; font-size: 18px; color: #a1a1aa; }
+  #crumbs button { padding: 8px 10px; border-radius: 10px; color: #d4d4d8; text-decoration: underline; text-underline-offset: 4px; }
+  #crumbs button:active { background: #232326; }
+  #crumbs .here { padding: 8px 10px; color: #fff; font-weight: 600; }
+  .page { padding-top: 6px; }
+  .page > h2:first-child, .page > .shelf:first-child { margin-top: 26px; }
+  .shelf .body { min-height: 40px; }
+  .shelfLink { display: inline-flex; align-items: center; gap: 10px; font: inherit; color: #fff; padding: 6px 0; }
+  .shelfLink .chev { font-size: 30px; line-height: 1; color: #a1a1aa; }
+  .shelfLink:active { color: #d4d4d8; }
+  .shelf h2 { text-transform: none; letter-spacing: 0; color: #fff; }
+  div.tile { cursor: pointer; }
+  .tlink { text-decoration: underline; text-underline-offset: 3px; color: #d4d4d8; padding: 6px 0; margin: -6px 0; }
+  .tlink:active { color: #fff; }
+  .busy { display: flex; align-items: center; gap: 16px; padding: 14px 0; font-size: 20px; color: #d4d4d8; }
+  .busy i { width: 36px; height: 36px; border-radius: 50%; border: 4px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin .9s linear infinite; }
+  .note { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; font-size: 20px; color: #d4d4d8; line-height: 1.45; max-width: 1000px; padding: 10px 0; overflow-wrap: anywhere; }
+  .hrow { display: flex; gap: 20px; overflow-x: auto; padding-bottom: 10px; -webkit-overflow-scrolling: touch; }
+  .hrow > * { flex: none; }
+  .chanTile .ph, .chead .ph { width: 104px; height: 104px; border-radius: 50%; background: #27272a; display: flex; align-items: center; justify-content: center; font-size: 44px; font-weight: 700; color: #71717a; }
+  .chanTile { position: relative; }
+  .chanTile .lv { position: absolute; top: 96px; background: #e11d48; color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .08em; padding: 3px 8px; border-radius: 6px; }
+  .gameTile { display: flex; flex-direction: column; width: 170px; text-align: left; color: #fff; font: inherit; }
+  .gameTile .box { width: 170px; height: 227px; border-radius: 12px; overflow: hidden; background: linear-gradient(140deg, #2b2b31, #151517); display: flex; align-items: center; justify-content: center; font-size: 48px; font-weight: 700; color: #52525b; position: relative; }
+  .gameTile .box img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .gameTile .gn { font-size: 18px; font-weight: 600; margin-top: 8px; line-height: 1.2; overflow-wrap: anywhere; }
+  .gameTile .gv { font-size: 15px; color: #a1a1aa; margin-top: 2px; }
+  .gameTile:active .box { outline: 3px solid #52525b; }
+  .chead { display: flex; align-items: center; gap: 20px; margin-top: 26px; flex-wrap: wrap; }
+  .chead img { width: 104px; height: 104px; border-radius: 50%; object-fit: cover; background: #27272a; }
+  .chead img.boxart { width: 90px; height: 120px; border-radius: 10px; }
+  .chead .cname { font-size: 30px; font-weight: 650; overflow-wrap: anywhere; }
+  .chead .csub { font-size: 18px; color: #a1a1aa; margin-top: 4px; }
+  .subtabs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+  .chead .subtabs { margin: 0 0 0 auto; }
+  .tabBody { margin-top: 24px; }
+  .tabBody .grid, .page > .grid { gap: 20px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .tile .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0; margin-bottom: 4px; }
+  .acct { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 26px; font-size: 19px; color: #d4d4d8; }
+  .pill.twitch { background: #9146ff; border-color: #9146ff; color: #fff; }
+  .chips { display: flex; flex-wrap: wrap; gap: 12px; }
+
   /* ---- player ---- */
   #player { position: fixed; inset: 0; background: #000; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
   #screen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
@@ -134,64 +187,42 @@
 <body>
 
 <div id="library">
-  <div id="libHead">
-    <h1>Aaron's Cybertruck Stream</h1>
-    <span id="libStatus">Loading…</span>
-    <button class="pill" id="libRefresh">Refresh</button>
-  </div>
-  <form id="ytForm" autocomplete="off">
-    <input id="ytInput" type="text" enterkeyhint="search" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search YouTube" aria-label="Search YouTube">
-    <button class="pill accent" type="submit">Search</button>
-  </form>
-  <div id="ytTabs">
-    <button class="pill" data-feed="home">Home</button>
-    <button class="pill" data-feed="subscriptions">Subscriptions</button>
-    <button class="pill" data-feed="watchlater">Watch Later</button>
-    <button class="pill" data-feed="liked">Liked</button>
-    <button class="pill" data-feed="history">History</button>
-    <button class="pill" id="twOpen" type="button">Twitch</button>
-  </div>
-  <div id="ytBusy" class="hidden"><i></i><span>Searching YouTube…</span></div>
-  <div id="ytNote" class="hidden"></div>
-  <div id="twitch">
-    <h2>Twitch</h2>
-    <form id="twForm" autocomplete="off">
-      <input id="twInput" type="text" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Twitch channel name" aria-label="Twitch channel name">
-      <button class="pill accent" type="submit">Go</button>
-    </form>
-    <div id="twChipsWrap" class="hidden"><div class="lbl">Your channels</div><div id="twChips"></div></div>
-    <div id="twBusy" class="hidden"><i></i><span>Opening the channel…</span></div>
-    <div id="twNote" class="hidden"></div>
-    <div id="twChan" class="hidden">
-      <div id="twChanHead"><span class="who" id="twWho"></span><span class="state" id="twState"></span><button class="pill" id="twClose">Close</button></div>
-      <div class="grid" id="twGrid"></div>
+  <div id="bar">
+    <div id="barTop">
+      <button class="pill hidden" id="navBack" type="button" aria-label="Back"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Back</button>
+      <h1 id="navTitle" role="button" tabindex="0">Aaron's Cybertruck Stream</h1>
+      <form id="ytForm" autocomplete="off">
+        <input id="ytInput" type="text" enterkeyhint="search" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search YouTube and Twitch" aria-label="Search YouTube and Twitch">
+        <button class="pill accent" type="submit">Search</button>
+      </form>
     </div>
-  <div id="chanRow" class="hidden"><h2>Channels</h2><div id="chanTiles"></div></div>
-  <div id="chanHead" class="hidden">
-    <button class="pill" id="chanBack" type="button">‹ Back</button>
-    <img id="chanAvatar" alt="">
-    <div id="chanMeta"><div id="chanName"></div><div id="chanSub"></div></div>
-    <span id="chanTabs">
-      <button class="pill" data-ctab="videos" type="button">Videos</button>
-      <button class="pill" data-ctab="streams" type="button">Live</button>
-    </span>
-  </div>
-  <div class="grid" id="ytGrid"></div>
-  <div id="shelves"></div>
-  <div id="nowWrap" class="hidden"><h2 id="nowHead">Now playing</h2><div class="grid" id="nowGrid"></div></div>
-  <div id="contWrap" class="hidden"><h2>Continue watching</h2><div class="grid" id="contGrid"></div></div>
-  <div id="allWrap" class="hidden"><h2>Library</h2>
-    <div id="libTools">
-      <input id="libSearch" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Filter titles" aria-label="Filter titles">
-      <button class="pill" id="libSort"></button>
-      <button class="pill" id="autoNext"></button>
+    <div id="navTabs">
+      <button class="pill" type="button" data-tab="home">Home</button>
+      <button class="pill" type="button" data-tab="yt">YouTube</button>
+      <button class="pill" type="button" data-tab="twitch">Twitch</button>
+      <button class="pill" type="button" data-tab="library">Library</button>
+      <span id="libStatus"></span>
+      <button class="pill" id="libRefresh" type="button">Refresh</button>
     </div>
-    <div class="grid" id="allGrid"></div>
-    <div id="libNone" class="hidden">No titles match.</div>
+    <div id="crumbs" class="hidden"></div>
   </div>
-  <div id="empty" class="hidden"></div>
-  <div id="linksWrap" class="hidden"><h2>Recent links</h2><div class="grid" id="linksGrid"></div></div>
-  <div id="libFoot"><button class="pill" id="testBtn">Test pattern</button></div>
+  <div id="view"></div>
+</div>
+<div id="stash" class="hidden">
+  <div id="libView" class="page">
+    <div id="allWrap" class="hidden"><h2>Library</h2>
+      <div id="libTools">
+        <input id="libSearch" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Filter titles" aria-label="Filter titles">
+        <button class="pill" id="libSort" type="button"></button>
+        <button class="pill" id="autoNext" type="button"></button>
+      </div>
+      <div class="grid" id="allGrid"></div>
+      <div id="libNone" class="hidden">No titles match.</div>
+    </div>
+    <div id="empty" class="hidden"></div>
+    <div id="linksWrap" class="hidden"><h2>Recent links</h2><div class="grid" id="linksGrid"></div></div>
+    <div id="libFoot"><button class="pill" id="testBtn" type="button">Test pattern</button></div>
+  </div>
 </div>
 
 <div id="player" class="hidden">
@@ -200,7 +231,7 @@
   <div id="busyText" class="hidden"></div>
   <div id="ui">
     <div id="top">
-      <button class="ctl" id="backBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span id="backLabel">Library</span></button>
+      <button class="ctl" id="backBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span id="backLabel">Back</span></button>
       <div id="title"></div>
       <div id="stats"></div>
       <button class="ctl" id="qBtn">Auto</button>
@@ -264,7 +295,7 @@
     var o = { cache: "no-store", credentials: SAME ? "same-origin" : "include" };
     if (signal) o.signal = signal;
     // the two calls that change what plays must prove they were made on purpose
-    if (path === "/play" || path === "/stop") o.headers = { "X-BB-Req": "1" };
+    if (path === "/play" || path === "/stop" || path === "/api/twitch/logout") o.headers = { "X-BB-Req": "1" };
     return fetch(rawUrl(path, q), o);
   }
   async function getJSON(path, q) {
@@ -1032,6 +1063,7 @@
       if (ui.playing || ui.busy) return;
       if (s.session !== follow.sid) {
         var foreign = follow.sid !== -1;   // the first poll only learns where the server is
+        if (foreign && s.state === "starting") return;   // still opening: look again on the next tick
         follow.sid = s.session;
         if (foreign && s.source && s.state === "playing") {
           ensureAudio(); toPlayer(s.title || "");
@@ -1039,7 +1071,7 @@
         }
       }
     } catch (e) {}
-    follow.busy = false;
+    finally { follow.busy = false; }     // also on the early return above, or the watcher would stop for good
   }
   setInterval(followTick, 2500);
 
@@ -1216,7 +1248,7 @@
     ui.view = view;
     if (view in scrollMem) window.scrollTo(0, scrollMem[view]);
   }
-  function backName() { return "Home"; }
+  function backName() { return "Back"; }
   function toPlayer(title) {
     show("player");
     $("backLabel").textContent = backName();
@@ -1224,6 +1256,7 @@
     lastIcon = "";
     ctx2d.fillStyle = "#000"; ctx2d.fillRect(0, 0, canvas.width, canvas.height);
     render(); pokeUi();
+    armTrap();                           // the browser's Back button leaves the player, not the page
   }
   function toLibrary() {
     var wasPlaying = ui.playing, p = currentPos();
@@ -1233,8 +1266,7 @@
     ui.playing = false; ui.busy = false; ui.seekTarget = null;
     hideMsg();
     if (wakeLock) { try { wakeLock.release(); } catch (e) {} }
-    ytMarkProgress(cur.src, cur.seekable ? p : 0);   // the results live on home now
-    twMarkProgress(cur.src, cur.seekable ? p : 0);   // no-op unless it was a Twitch tile
+    markProgress(cur.src, cur.seekable ? p : 0);     // the resume point shows on the tile just watched
     show("library");
     setTimeout(loadLibrary, wasPlaying ? 400 : 0);
   }
@@ -1282,29 +1314,50 @@
   });
   document.addEventListener("visibilitychange", function () { if (!document.hidden && ui.playing) { ensureAudio(); keepAwake(); } });
 
-  // ------------------------------------------------------------ library UI
+  // ------------------------------------------------------------ browse: building blocks
+  // Everything below the playback engine is the "website": a stack of pages
+  // (Home, YouTube, Twitch, a channel, search results, the library). Each
+  // page keeps its own piece of the document while it is on the stack, so
+  // Back shows it again exactly as it was, at the same scroll position.
+  function mk(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function nfmt(n) { return typeof n === "number" ? n.toLocaleString("en-US") : ""; }
+  function pic(src, cls) {
+    var img = new Image(); img.alt = ""; img.loading = "lazy"; img.referrerPolicy = "no-referrer";
+    if (cls) img.className = cls;
+    img.onerror = function () { img.remove(); };
+    img.src = src;
+    return img;
+  }
+  // meta: a string, or a list of strings and {text, go} links (a channel or category name)
   function tile(o) {
-    var b = document.createElement("button"); b.className = "tile";
-    var th = document.createElement("div"); th.className = "thumb";
-    th.textContent = (o.name || "?").charAt(0).toUpperCase();
-    if (o.thumb || o.img) {
-      var img = new Image(); img.alt = ""; img.loading = "lazy";
-      img.referrerPolicy = "no-referrer";
-      img.onerror = function () { img.remove(); };
-      img.src = o.img || rawUrl("/thumb", { src: o.thumb });
-      th.appendChild(img);
-    }
-    if (o.corner) { var cn = document.createElement("span"); cn.className = "corner"; cn.textContent = o.corner; th.appendChild(cn); }
-    if (o.badge) { var bd = document.createElement("span"); bd.className = "badge"; bd.textContent = o.badge; th.appendChild(bd); }
-    if (o.duration && o.position > 1) {
-      var pr = document.createElement("div"); pr.className = "prog";
-      var bar = document.createElement("i"); bar.style.width = Math.min(100, o.position / o.duration * 100) + "%";
+    var b = mk("div", "tile"); b.setAttribute("role", "button"); b.tabIndex = 0; b._o = o;
+    var th = mk("div", "thumb", (o.name || "?").charAt(0).toUpperCase());
+    if (o.thumb || o.img) th.appendChild(pic(o.img || rawUrl("/thumb", { src: o.thumb })));
+    if (o.corner) th.appendChild(mk("span", "corner", o.corner));
+    if (o.badge) th.appendChild(mk("span", "badge", o.badge));
+    if (o.duration && o.position > 1 && !o.live) {
+      var pr = mk("div", "prog"), bar = mk("i");
+      bar.style.width = Math.min(100, o.position / o.duration * 100) + "%";
       pr.appendChild(bar); th.appendChild(pr);
     }
-    var nm = document.createElement("div"); nm.className = "name"; nm.textContent = o.name;
-    var mt = document.createElement("div"); mt.className = "meta"; mt.textContent = o.meta || "";
-    b.appendChild(th); b.appendChild(nm); b.appendChild(mt);
+    var mt = mk("div", "meta"), parts = [];
+    if (o.resume && !o.live && o.position > 5) parts.push("Resume " + fmt(o.position));
+    (typeof o.meta === "string" ? [o.meta] : (o.meta || [])).forEach(function (p) { if (p) parts.push(p); });
+    parts.forEach(function (p, i) {
+      if (i) mt.appendChild(document.createTextNode(" · "));
+      if (typeof p === "string") { mt.appendChild(document.createTextNode(p)); return; }
+      var a = mk("button", "tlink", p.text); a.type = "button";
+      a.addEventListener("click", function (e) { e.stopPropagation(); p.go(); });
+      mt.appendChild(a);
+    });
+    b.appendChild(th); b.appendChild(mk("div", "name", o.name)); b.appendChild(mt);
     b.addEventListener("click", o.onTap);
+    b.addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target === b) o.onTap(); });
     return b;
   }
   // Auto never changes rung mid-playback: a rung change restarts the encoder
@@ -1316,56 +1369,616 @@
     try { last = parseFloat(localStorage.getItem("bb_lastmbps")) || 0; } catch (e) {}
     return last >= QMBPS["720"] * 1.6 ? "720" : "480";
   }
-  function open(src, title, t) { ensureAudio(); ui.pausedPos = 0; toPlayer(title); playAt(src, t, qMode === "auto" ? autoStartQuality() : qMode); }
+  function open(src, title, t) { ensureAudio(); ui.pausedPos = 0; $("ytInput").blur(); toPlayer(title); playAt(src, t, qMode === "auto" ? autoStartQuality() : qMode); }
+  function ytThumb(src) {          // YouTube poster for a watch/youtu.be/shorts URL, else null
+    if (!src) return null;
+    var m = String(src).match(/[?&]v=([\w-]{6,})/) || String(src).match(/youtu\.be\/([\w-]{6,})/) || String(src).match(/\/shorts\/([\w-]{6,})/);
+    return m ? "https://i.ytimg.com/vi/" + m[1] + "/hqdefault.jpg" : null;
+  }
+  function spinner(text) { var d = mk("div", "busy"); d.appendChild(mk("i")); d.appendChild(mk("span", null, text || "Loading…")); return d; }
+  function note(text, btnText, btnGo) {
+    var d = mk("div", "note"); d.appendChild(mk("span", null, text));
+    if (btnGo) { var b = mk("button", "pill", btnText); b.type = "button"; b.addEventListener("click", btnGo); d.appendChild(b); }
+    return d;
+  }
+  // A titled block of a page. A title that goes somewhere is a button with a chevron.
+  function section(parent, title, onTitle) {
+    var root = mk("section", "shelf"), h = mk("h2"), body = mk("div", "body");
+    if (onTitle) {
+      var hb = mk("button", "shelfLink"); hb.type = "button";
+      hb.appendChild(mk("span", null, title)); hb.appendChild(mk("span", "chev", "›"));
+      hb.addEventListener("click", onTitle); h.appendChild(hb);
+    } else h.textContent = title;
+    root.appendChild(h); root.appendChild(body); parent.appendChild(root);
+    return { root: root, body: body, at: 0, tried: 0, count: 0, loading: false };
+  }
+  // Load a section: a spinner the first time, the old content stays up while
+  // a refresh runs, and a failed refresh never empties what is on screen.
+  //   o.load()            -> promise of data
+  //   o.draw(data, box)   -> appends to box, returns how many things it added
+  //   o.cls               class of the box ("grid" by default)
+  //   o.empty / o.fail    text to show (omit: the section hides itself)
+  function fill(sec, o) {
+    if (sec.loading) return sec.loading;
+    sec.tried = Date.now();
+    if (!sec.count) { sec.body.innerHTML = ""; sec.body.appendChild(spinner(o.busy)); sec.root.classList.remove("hidden"); }
+    function done() { sec.loading = false; if (o.after) o.after(); return sec.count; }
+    sec.loading = o.load().then(function (d) {
+      var box = mk("div", o.cls || "grid"), n = o.draw(d, box) || 0;
+      sec.at = Date.now(); sec.count = n;
+      sec.body.innerHTML = "";
+      if (n) { sec.body.appendChild(box); sec.root.classList.remove("hidden"); }
+      else if (o.empty) { sec.body.appendChild(note(o.empty)); sec.root.classList.remove("hidden"); }
+      else sec.root.classList.add("hidden");
+      return done();
+    }).catch(function (e) {
+      if (!sec.count) {
+        sec.body.innerHTML = "";
+        var text = typeof o.fail === "function" ? o.fail(e) : o.fail;
+        if (text) { sec.body.appendChild(note(text === true ? (e.message || "That did not load.") : text, "Try again", function () { fill(sec, o); })); sec.root.classList.remove("hidden"); }
+        else sec.root.classList.add("hidden");
+      }
+      return done();
+    });
+    return sec.loading;
+  }
+  function stale(sec, ttl) { return !sec.loading && Date.now() - sec.tried > 45000 && (!sec.at || Date.now() - sec.at > ttl); }
+
+  // ------------------------------------------------------------ browse: tiles of each kind
+  function ytTile(r, inChannel) {
+    var meta = [];
+    if (r.live) meta.push("Live now");
+    if (r.channel && !inChannel) {
+      meta.push(r.channel_id ? { text: r.channel, go: function () { go("ytchan", { id: r.channel_id, name: r.channel }); } } : r.channel);
+    }
+    return tile({ src: r.url, name: r.title, meta: meta, img: r.thumbnail, badge: r.live ? "Live" : "", live: r.live, resume: true,
+                  corner: !r.live && r.duration ? fmt(r.duration) : "", position: r.position, duration: r.duration,
+                  onTap: function () { open(r.url, r.title, null); } });
+  }
+  function drawVideos(list, max, inChannel) {
+    return function (d, box) {
+      var res = (d.results || []).slice(0, max || 200);
+      res.forEach(function (r) { box.appendChild(ytTile(r, inChannel)); });
+      return res.length;
+    };
+  }
+  function twStreamTile(s, inChannel) {
+    var meta = [];
+    if (!inChannel) meta.push({ text: s.name, go: function () { go("twchan", { login: s.login, name: s.name, avatar: s.avatar, stream: s }); } });
+    if (s.game) meta.push(s.game_id ? { text: s.game, go: function () { go("twgame", { id: s.game_id, name: s.game }); } } : s.game);
+    if (typeof s.viewers === "number") meta.push(nfmt(s.viewers) + " watching");
+    return tile({ src: s.url, name: s.title, meta: meta, img: s.thumbnail, badge: "Live", live: true,
+                  onTap: function () { open(s.url, s.title || s.name, null); } });
+  }
+  function drawStreams(max, inChannel) {
+    return function (d, box) {
+      var res = (d.streams || []).slice(0, max || 200);
+      res.forEach(function (s) { box.appendChild(twStreamTile(s, inChannel)); });
+      return res.length;
+    };
+  }
+  function twVodTile(v, who) {
+    return tile({ src: v.url, name: v.title, meta: [who], img: v.thumbnail, corner: v.duration ? fmt(v.duration) : "", resume: true,
+                  position: v.position, duration: v.duration, onTap: function () { open(v.url, v.title, null); } });
+  }
+  function chanTile(c) {           // round avatar: name, one line under it, LIVE flag
+    var b = mk("button", "chanTile"); b.type = "button";
+    if (c.avatar) b.appendChild(pic(c.avatar)); else b.appendChild(mk("div", "ph", (c.name || "?").charAt(0).toUpperCase()));
+    if (c.live) b.appendChild(mk("span", "lv", "LIVE"));
+    b.appendChild(mk("div", "cn", c.name || "Channel"));
+    b.appendChild(mk("div", "cs", c.sub || ""));
+    b.addEventListener("click", c.go);
+    return b;
+  }
+  function gameTile(g) {
+    var b = mk("button", "gameTile"); b.type = "button";
+    var box = mk("div", "box", (g.name || "?").charAt(0).toUpperCase());
+    if (g.box) box.appendChild(pic(g.box));
+    b.appendChild(box); b.appendChild(mk("div", "gn", g.name));
+    if (typeof g.viewers === "number") b.appendChild(mk("div", "gv", nfmt(g.viewers) + " watching"));
+    b.addEventListener("click", function () { go("twgame", { id: g.id, name: g.name, box: g.box }); });
+    return b;
+  }
   function itemTile(it) {
     var bits = [];
     if (it.position > 5) bits.push("Resume " + fmt(it.position) + (it.duration ? " / " + fmt(it.duration) : ""));
     else if (it.duration) bits.push(fmt(it.duration));
     if (it.folder) bits.push(it.folder);
     bits.push(fmtSize(it.size));
-    return tile({ name: it.name, meta: bits.join(" · "), thumb: it.src, position: it.position, duration: it.duration,
+    return tile({ name: it.name, meta: bits, thumb: it.src, position: it.position, duration: it.duration,
                   onTap: function () { open(it.src, it.name, null); } });     // no t: the server resumes the saved position
   }
-  function ytThumb(src) {          // YouTube poster for a watch/youtu.be/shorts URL, else null
-    if (!src) return null;
-    var m = String(src).match(/[?&]v=([\w-]{6,})/) || String(src).match(/youtu\.be\/([\w-]{6,})/) || String(src).match(/\/shorts\/([\w-]{6,})/);
-    return m ? "https://i.ytimg.com/vi/" + m[1] + "/hqdefault.jpg" : null;
+  function linkTile(l) {
+    var meta = l.live ? "Live" : (l.position > 5 ? "Resume " + fmt(l.position) + (l.duration ? " / " + fmt(l.duration) : "") : (l.duration ? fmt(l.duration) : ""));
+    return tile({ name: l.name, badge: l.live ? "Live" : "", img: l.thumb || ytThumb(l.src), meta: [meta, l.host], live: l.live,
+                  position: l.position, duration: l.duration, onTap: function () { open(l.src, l.name, null); } });
   }
-  function renderLibrary(lib) {
-    var now = lib.now || {}, items = lib.items || [];
-    var nowGrid = $("nowGrid"), contGrid = $("contGrid"), allGrid = $("allGrid");
-    nowGrid.innerHTML = contGrid.innerHTML = "";
-    var showNow = now.decoding || (!items.length && now.source);
-    if (showNow) {
-      $("nowHead").textContent = now.decoding ? "Now playing" : "Ready to play";
-      nowGrid.appendChild(tile({
-        name: now.title || now.source, badge: now.decoding ? "Live" : "",
-        meta: now.decoding ? "Tap to join · " + fmt(now.position) + (now.duration ? " / " + fmt(now.duration) : "") : (now.position > 5 ? "Resume " + fmt(now.position) : "Tap to play"),
-        img: ytThumb(now.source),
-        thumb: lib.media && now.source !== "test" && !/^https?:/.test(now.source) ? now.source : null,
-        position: now.position, duration: now.duration,
-        onTap: function () {
-          ensureAudio(); toPlayer(now.title);
-          // join a running session without restarting it; otherwise resume
-          getJSON("/status.json").then(function (s) { if (s.decoding) startLoops(s); else playAt(s.source, null); })
-            .catch(function (e) { fail(e.message); });
-        }
-      }));
+  function pages() { return nav.stack.map(function (e) { return e.node; }).concat([home.node]); }
+  function markProgress(src, pos) {      // show the resume point on every tile of the title just watched
+    if (!src) return;
+    pages().forEach(function (n) {
+      Array.prototype.slice.call(n.querySelectorAll(".tile")).forEach(function (t) {
+        var o = t._o;
+        if (o && o.src === src && !o.live && t.parentNode) { o.position = pos || 0; t.parentNode.replaceChild(tile(o), t); }
+      });
+    });
+  }
+
+  // ------------------------------------------------------------ browse: the page stack
+  var state = { account: null, ytdlp: true };     // from /status.json: is the owner's YouTube connected
+  var tw = { me: null, chans: [] };
+  try {
+    var twSaved = JSON.parse(localStorage.getItem("bb_twitch") || "[]");
+    if (Array.isArray(twSaved)) tw.chans = twSaved.filter(function (c) { return c && typeof c.id === "string"; }).slice(0, 24);
+  } catch (e) {}
+  function twRemember(id, name) {        // the newest opened channel goes first
+    tw.chans = [{ id: id, name: name || id }].concat(tw.chans.filter(function (o) { return o.id !== id; })).slice(0, 24);
+    try { localStorage.setItem("bb_twitch", JSON.stringify(tw.chans)); } catch (e) {}
+  }
+  var home = { name: "home", params: {}, title: "Home", node: mk("div", "page"), scroll: 0, secs: null };
+  var nav = { stack: [home], trap: false };
+  var TAB_OF = { home: "home", yt: "yt", ytchan: "yt", list: "yt", twitch: "twitch", twgame: "twitch", twchan: "twitch", library: "library" };
+  var VIEWS = {};
+  function top() { return nav.stack[nav.stack.length - 1]; }
+  function mount() {
+    var e = top(), v = $("view");
+    while (v.firstChild) v.removeChild(v.firstChild);
+    if (e.name === "library") e.node.appendChild($("libView")); // the library is one fixed block
+    v.appendChild(e.node);
+    $("navBack").classList.toggle("hidden", nav.stack.length < 2);
+    Array.prototype.forEach.call(document.querySelectorAll("#navTabs [data-tab]"), function (b) {
+      b.classList.toggle("on", b.getAttribute("data-tab") === TAB_OF[e.name]);
+    });
+    var cr = $("crumbs"); cr.innerHTML = "";
+    cr.classList.toggle("hidden", nav.stack.length < 2);
+    nav.stack.forEach(function (s, i) {
+      if (i) cr.appendChild(mk("span", null, "›"));
+      if (i === nav.stack.length - 1) { cr.appendChild(mk("span", "here", s.title || "")); return; }
+      var b = mk("button", null, s.title || ""); b.type = "button";
+      b.addEventListener("click", function () { goDepth(i); });
+      cr.appendChild(b);
+    });
+    $("ytInput").value = e.name === "search" ? e.params.q : "";
+    if (e.onShow) e.onShow();
+  }
+  function armTrap() {                   // one spare history entry, so the browser's own Back button steps back here too
+    if (nav.trap || (nav.stack.length < 2 && ui.view !== "player")) return;
+    try { history.pushState({ bb: 1 }, ""); nav.trap = true; } catch (e) {}
+  }
+  try { history.scrollRestoration = "manual"; } catch (e) {}
+  window.addEventListener("popstate", function () {
+    nav.trap = false;
+    if (ui.view === "player") toLibrary();
+    else if (nav.stack.length > 1) goDepth(nav.stack.length - 2);
+    armTrap();
+  });
+  function go(name, params, opt) {
+    opt = opt || {};
+    top().scroll = window.pageYOffset || 0;
+    if (opt.reset || name === "home") nav.stack = [home];
+    if (name !== "home") {
+      var e = { name: name, params: params || {}, title: "", node: mk("div", "page"), scroll: 0 };
+      VIEWS[name](e);
+      if (opt.replace && nav.stack.length > 1) nav.stack[nav.stack.length - 1] = e; else nav.stack.push(e);
     }
-    $("nowWrap").classList.toggle("hidden", !showNow);
-    var cont = items.filter(function (i) { return i.position > 5; }).sort(function (a, b) { return b.updated - a.updated; }).slice(0, 6);
-    cont.forEach(function (i) { contGrid.appendChild(itemTile(i)); });
-    $("contWrap").classList.toggle("hidden", !cont.length);
+    mount(); window.scrollTo(0, 0); armTrap();
+  }
+  function goDepth(i) {                  // back to an earlier page of the stack, as it was left
+    if (i < 0 || i >= nav.stack.length - 1) return;
+    nav.stack.length = i + 1;
+    mount();
+    var y = top().scroll || 0;
+    window.scrollTo(0, y);
+    setTimeout(function () { if (Math.abs((window.pageYOffset || 0) - y) > 2) window.scrollTo(0, y); }, 0);   // after the browser's own Back
+  }
+  function reloadPage() {                // the Refresh button: load the page on screen again
+    var e = top();
+    loadLibrary.again = false; loadLibrary();
+    if (e === home) { refreshHome(true); return; }
+    if (e.name === "library") return;
+    var n = { name: e.name, params: e.params, title: "", node: mk("div", "page"), scroll: 0 };
+    VIEWS[e.name](n);
+    nav.stack[nav.stack.length - 1] = n; mount();
+  }
+  $("navBack").addEventListener("click", function () { goDepth(nav.stack.length - 2); });
+  $("navTitle").addEventListener("click", function () { go("home"); });
+  Array.prototype.forEach.call(document.querySelectorAll("#navTabs [data-tab]"), function (b) {
+    b.addEventListener("click", function () { go(b.getAttribute("data-tab"), {}, { reset: true }); });
+  });
+  $("libRefresh").addEventListener("click", reloadPage);
+  $("ytForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var q = $("ytInput").value.trim();
+    if (!q) { $("ytInput").focus(); return; }
+    $("ytInput").blur();
+    if (/^https?:\/\/\S+$/i.test(q)) { open(q, "", null); return; }      // a pasted link plays
+    go("search", { q: q }, { replace: top().name === "search" });
+  });
+
+  // ------------------------------------------------------------ Home
+  // Never empty: every block fills itself from whatever answers, a block
+  // with nothing to show hides, and if all of them come up empty a
+  // "Ready to play" block takes their place.
+  var SHELVES = [
+    { title: "Trending", q: "trending videos" },
+    { title: "Music", q: "music videos" },
+    { title: "Gaming", q: "gaming" },
+    { title: "News", q: "news today" }
+  ];
+  function shelfLoader(s, max) {
+    return { busy: "Loading " + s.title + "…", after: homeCheck,
+             load: function () { return getJSON("/api/ytsearch", { q: s.q }); }, draw: drawVideos(null, max) };
+  }
+  function buildHome() {
+    var n = home.node, S = home.secs = {};
+    S.now = section(n, "Now playing");
+    S.cont = section(n, "Continue watching", function () { go("library", {}, { reset: true }); });
+    S.followed = section(n, "Live from channels you follow", function () { go("twitch", {}, { reset: true }); });
+    S.rec = section(n, "Recommended for you", function () { go("yt", {}, { reset: true }); });
+    S.twlive = section(n, "Live on Twitch", function () { go("twitch", {}, { reset: true }); });
+    S.shelves = SHELVES.map(function (s) {
+      return section(n, s.title, function () { go("list", { title: s.title, q: s.q }); });
+    });
+    S.lib = section(n, "Library", function () { go("library", {}, { reset: true }); });
+    S.links = section(n, "Recent links", function () { go("library", {}, { reset: true }); });
+    S.ready = section(n, "Ready to play");
+    [S.now, S.cont, S.followed, S.rec, S.lib, S.links, S.ready].forEach(function (s) { s.root.classList.add("hidden"); });
+  }
+  function homeCheck() {                 // all blocks settled and nothing on screen: show the fallback
+    var S = home.secs, all = [S.now, S.cont, S.followed, S.rec, S.twlive, S.lib, S.links].concat(S.shelves);
+    var busy = all.some(function (s) { return s.loading; }) || !home.libSeen;
+    var shown = all.some(function (s) { return !s.root.classList.contains("hidden") && s.root.querySelector(".tile"); });
+    if (shown || busy) { S.ready.root.classList.add("hidden"); return; }
+    S.ready.body.innerHTML = "";
+    S.ready.body.appendChild(note("The video shelves did not load just now. The test pattern always plays, and the shelves are tried again each time you come back here.",
+                                  "Try again", function () { loadLibrary(); refreshHome(true); }));
+    var g = mk("div", "grid");
+    g.appendChild(tile({ name: "Test pattern", meta: "Checks picture and sound", onTap: function () { open("test", "Test pattern", null); } }));
+    S.ready.body.appendChild(g);
+    S.ready.root.classList.remove("hidden");
+  }
+  function refreshHome(force) {
+    var S = home.secs;
+    function want(sec, ttl) { return force ? !sec.loading : stale(sec, ttl); }
+    if (want(S.twlive, 180000)) fill(S.twlive, { busy: "Loading Twitch…", after: homeCheck,
+      load: function () { return getJSON("/api/twitch/live"); }, draw: drawStreams(8) });
+    if (tw.me && tw.me.logged_in) {
+      if (want(S.followed, 120000)) fill(S.followed, { busy: "Loading the channels you follow…", after: homeCheck,
+        load: function () { return getJSON("/api/twitch/followed"); }, draw: drawStreams(8) });
+    } else S.followed.root.classList.add("hidden");
+    if (state.account) {
+      if (want(S.rec, 600000)) fill(S.rec, { busy: "Loading your recommendations…", after: homeCheck,
+        load: function () { return getJSON("/api/ytfeed", { feed: "home" }); }, draw: drawVideos(null, 12) });
+    } else S.rec.root.classList.add("hidden");
+    SHELVES.forEach(function (s, i) { if (want(S.shelves[i], 900000)) fill(S.shelves[i], shelfLoader(s, 8)); });
+    homeCheck();
+  }
+  home.onShow = function () { refreshHome(false); };
+  function homeLibrary(lib) {            // the library's share of Home
+    var S = home.secs, now = lib.now || {}, items = lib.items || [], links = lib.links || [];
+    function put(sec, tiles) {
+      sec.body.innerHTML = ""; sec.count = tiles.length;
+      var g = mk("div", "grid"); tiles.forEach(function (t) { g.appendChild(t); });
+      sec.body.appendChild(g); sec.root.classList.toggle("hidden", !tiles.length);
+    }
+    put(S.now, now.decoding ? [tile({
+      name: now.title || now.source, badge: "Live", live: true,
+      meta: "Tap to join · " + fmt(now.position) + (now.duration ? " / " + fmt(now.duration) : ""),
+      img: ytThumb(now.source),
+      thumb: lib.media && now.source !== "test" && !/^https?:/.test(now.source) ? now.source : null,
+      onTap: function () {
+        ensureAudio(); toPlayer(now.title);
+        // join a running session without restarting it; otherwise resume
+        getJSON("/status.json").then(function (s) { if (s.decoding) startLoops(s); else playAt(s.source, null); })
+          .catch(function (e) { fail(e.message); });
+      }
+    })] : []);
+    var cont = items.filter(function (i) { return i.position > 5; }).map(function (i) { return { t: i.updated || 0, el: itemTile(i) }; })
+      .concat(links.filter(function (l) { return !l.live && l.position > 5; }).map(function (l) { return { t: l.updated || 0, el: linkTile(l) }; }));
+    cont.sort(function (a, b) { return b.t - a.t; });
+    put(S.cont, cont.slice(0, 8).map(function (c) { return c.el; }));
+    var recent = items.slice().sort(function (a, b) { return (b.updated || 0) - (a.updated || 0) || (b.mtime || 0) - (a.mtime || 0); });
+    put(S.lib, recent.slice(0, 8).map(itemTile));
+    put(S.links, links.slice(0, 4).map(linkTile));
+    home.libSeen = true;
+    homeCheck();
+  }
+
+  // ------------------------------------------------------------ YouTube pages
+  var FEEDS = [["home", "Home"], ["subscriptions", "Subscriptions"], ["watchlater", "Watch Later"], ["liked", "Liked"], ["history", "History"]];
+  function publicShelves(parent, max) {
+    SHELVES.forEach(function (s) {
+      var sec = section(parent, s.title, function () { go("list", { title: s.title, q: s.q }); });
+      var o = shelfLoader(s, max); o.after = null;
+      fill(sec, o);
+    });
+  }
+  VIEWS.yt = function (e) {
+    var feed = e.params.feed || "home", label = "Home";
+    var tabs = mk("div", "subtabs");
+    FEEDS.forEach(function (f) {
+      if (f[0] === feed) label = f[1];
+      var b = mk("button", "pill" + (f[0] === feed ? " on" : ""), f[1]); b.type = "button";
+      b.addEventListener("click", function () { go("yt", { feed: f[0] }, { replace: true }); });
+      tabs.appendChild(b);
+    });
+    e.title = feed === "home" ? "YouTube" : "YouTube: " + label;
+    e.node.appendChild(tabs);
+    var msg = mk("div"); e.node.appendChild(msg);
+    function fallback(text) {            // no feed to show: say why in one line, then popular videos
+      msg.innerHTML = ""; msg.appendChild(note(text));
+      if (!e.shelved) { e.shelved = true; publicShelves(e.node, 12); }
+    }
+    if (state.account === false) {
+      fallback("Your YouTube account is not connected on the Mac yet, so " + (feed === "home" ? "here are popular videos." : "your " + label + " cannot be shown. Here are popular videos instead."));
+      return;
+    }
+    var sec = section(e.node, feed === "home" ? "Recommended for you" : "Your " + label);
+    fill(sec, {
+      busy: "Loading your " + label + "…",
+      load: function () { return getJSON("/api/ytfeed", { feed: feed }); },
+      draw: function (d, box) {
+        var n = drawVideos(null, 60)(d, box);
+        if (!n) { sec.root.classList.add("hidden"); fallback("Your " + label + " feed came back empty just now. Here are popular videos instead."); }
+        return n;
+      },
+      fail: function (err) {
+        var code = (err.data && err.data.code) || "";
+        sec.root.classList.add("hidden");
+        fallback(code === "account_off" ? "Your YouTube account is not connected on the Mac yet. Here are popular videos instead."
+               : code === "account_expired" ? "YouTube did not accept the saved login (fresh cookies are needed on the Mac). Here are popular videos instead."
+               : "Your " + label + " feed did not load (" + (err.message || "no answer") + "). Here are popular videos instead.");
+        return "";
+      }
+    });
+  };
+  VIEWS.list = function (e) {            // everything on one shelf
+    e.title = e.params.title;
+    var sec = section(e.node, e.params.title);
+    fill(sec, { busy: "Loading " + e.params.title + "…", load: function () { return getJSON("/api/ytsearch", { q: e.params.q }); },
+                draw: drawVideos(null, 60), empty: "Nothing came back for " + e.params.title + " just now.", fail: true });
+  };
+  function chanHead(e, o) {              // header of a channel or category page: picture, name, line under it, tabs
+    var h = mk("div", "chead");
+    if (o.avatar) h.appendChild(pic(o.avatar, o.boxart ? "boxart" : "")); else if (!o.boxart) h.appendChild(mk("div", "ph", (o.name || "?").charAt(0).toUpperCase()));
+    var m = mk("div"); e.nameEl = mk("div", "cname", o.name || "Channel"); e.subEl = mk("div", "csub", o.sub || "");
+    m.appendChild(e.nameEl); m.appendChild(e.subEl); h.appendChild(m);
+    if (o.tabs) {
+      var tb = mk("div", "subtabs"); e.tabBtns = {};
+      o.tabs.forEach(function (t) {
+        var b = mk("button", "pill", t[1]); b.type = "button";
+        b.addEventListener("click", function () { e.showTab(t[0]); });
+        e.tabBtns[t[0]] = b; tb.appendChild(b);
+      });
+      h.appendChild(tb);
+    }
+    e.node.appendChild(h);
+    e.bodyEl = mk("div", "tabBody"); e.node.appendChild(e.bodyEl);
+  }
+  function tabSwitcher(e, make) {        // each tab is built once and kept; switching back is instant
+    e.tabs = {};
+    e.showTab = function (name) {
+      e.tab = name;
+      for (var k in e.tabBtns) e.tabBtns[k].classList.toggle("on", k === name);
+      if (!e.tabs[name]) { e.tabs[name] = mk("div"); make(name, e.tabs[name]); }
+      e.bodyEl.innerHTML = ""; e.bodyEl.appendChild(e.tabs[name]);
+    };
+  }
+  VIEWS.ytchan = function (e) {
+    var p = e.params;
+    e.title = p.name || "Channel";
+    chanHead(e, { name: p.name, avatar: p.avatar, sub: p.sub || "YouTube channel", tabs: [["videos", "Videos"], ["streams", "Live"]] });
+    tabSwitcher(e, function (tab, box) {
+      var sec = { root: box, body: box, at: 0, tried: 0, count: 0, loading: false };
+      fill(sec, {
+        busy: tab === "streams" ? "Loading live streams…" : "Loading videos…",
+        // "channel", not "c": every request already carries c (this screen's id)
+        load: function () { return getJSON("/api/ytchannel", { channel: p.id, tab: tab }); },
+        draw: function (d, grid) {
+          if (d.channel && d.channel.name && !p.name) { p.name = d.channel.name; e.title = p.name; e.nameEl.textContent = p.name; if (top() === e) mount(); }
+          var res = d.results || [];
+          res.sort(function (a, b) { return (b.live ? 1 : 0) - (a.live ? 1 : 0); });    // live now first
+          res.forEach(function (r) { grid.appendChild(ytTile(r, true)); });
+          return res.length;
+        },
+        empty: tab === "streams" ? "This channel is not live right now and lists no past streams. Its videos are under Videos." : "This channel lists no videos.",
+        fail: true
+      });
+    });
+    e.showTab(p.tab === "streams" ? "streams" : "videos");
+  };
+
+  // ------------------------------------------------------------ search (both platforms)
+  VIEWS.search = function (e) {
+    var q = e.params.q;
+    e.title = "Search: " + q;
+    var none = mk("div"); e.node.appendChild(none);
+    var S = { ytc: section(e.node, "YouTube channels"), twc: section(e.node, "Twitch channels"),
+              twl: section(e.node, "Live on Twitch"), ytv: section(e.node, "YouTube videos") };
+    var left = 4;
+    function settle() {
+      if (--left) return;
+      var any = [S.ytc, S.twc, S.twl, S.ytv].some(function (s) { return s.count; });
+      if (!any && !S.ytv.root.querySelector(".note button")) {
+        S.ytv.root.classList.add("hidden");
+        none.appendChild(note("Nothing was found for “" + q + "” on YouTube or Twitch. Check the spelling or try fewer words."));
+      }
+    }
+    fill(S.ytc, { cls: "hrow", busy: "Searching YouTube channels…", after: settle,
+      load: function () { return getJSON("/api/ytchannels", { q: q }); },
+      draw: function (d, box) {
+        var cs = d.channels || [];
+        cs.forEach(function (c) {
+          box.appendChild(chanTile({ name: c.name || c.handle, sub: [c.handle, c.subs].filter(Boolean).join(" · "), avatar: c.avatar,
+            go: function () { go("ytchan", { id: c.id || c.handle, name: c.name || c.handle, avatar: c.avatar, sub: [c.handle, c.subs].filter(Boolean).join(" · ") }); } }));
+        });
+        return cs.length;
+      } });
+    var twReq = null;
+    function twSearch() { return twReq || (twReq = getJSON("/api/twitch/search", { q: q })); }
+    fill(S.twc, { cls: "hrow", busy: "Searching Twitch channels…", after: settle, load: twSearch,
+      draw: function (d, box) {
+        var cs = d.channels || [];
+        cs.forEach(function (c) {
+          var sub = c.live ? (c.stream && c.stream.game) || "Live now" : (typeof c.followers === "number" ? nfmt(c.followers) + " followers" : "Offline");
+          box.appendChild(chanTile({ name: c.name, sub: sub, avatar: c.avatar, live: c.live,
+            go: function () { go("twchan", { login: c.login, name: c.name, avatar: c.avatar, stream: c.stream }); } }));
+        });
+        return cs.length;
+      } });
+    fill(S.twl, { busy: "Looking for live streams…", after: settle, load: twSearch,
+      draw: function (d, box) {
+        var live = (d.channels || []).filter(function (c) { return c.live && c.stream; });
+        live.forEach(function (c) { box.appendChild(twStreamTile(c.stream)); });
+        return live.length;
+      } });
+    fill(S.ytv, { busy: "Searching YouTube…", after: settle, load: function () { return getJSON("/api/ytsearch", { q: q }); },
+      draw: drawVideos(null, 60), empty: "No YouTube videos were found for “" + q + "”.", fail: true });
+  };
+
+  // ------------------------------------------------------------ Twitch pages
+  function loadMe() {
+    return getJSON("/api/twitch/me").then(function (m) { tw.me = m; return m; }).catch(function () { return tw.me; });
+  }
+  VIEWS.twitch = function (e) {
+    e.title = "Twitch";
+    var acct = mk("div", "acct"); e.node.appendChild(acct);
+    var S = { followed: section(e.node, "Live from channels you follow"), chips: section(e.node, "Your channels"),
+              games: section(e.node, "Top categories"), live: section(e.node, "Live on Twitch") };
+    S.followed.root.classList.add("hidden");
+    function drawChips() {
+      S.chips.body.innerHTML = "";
+      var box = mk("div", "chips");
+      tw.chans.forEach(function (c) {
+        var chip = mk("span", "chip"), g = mk("button", "go", c.name || c.id), x = mk("button", "x", "×");
+        g.type = x.type = "button"; x.setAttribute("aria-label", "Remove " + (c.name || c.id));
+        g.addEventListener("click", function () { go("twchan", { login: c.id, name: c.name }); });
+        x.addEventListener("click", function () {
+          tw.chans = tw.chans.filter(function (o) { return o.id !== c.id; });
+          try { localStorage.setItem("bb_twitch", JSON.stringify(tw.chans)); } catch (err) {}
+          drawChips();
+        });
+        chip.appendChild(g); chip.appendChild(x); box.appendChild(chip);
+      });
+      S.chips.body.appendChild(box);
+      S.chips.root.classList.toggle("hidden", !tw.chans.length);
+    }
+    function drawAcct() {
+      var m = tw.me; acct.innerHTML = "";
+      if (!m) return;
+      if (m.logged_in) {
+        acct.appendChild(mk("span", null, "Logged in to Twitch as " + (m.user.name || m.user.login)));
+        var out = mk("button", "pill", "Log out"); out.type = "button";
+        out.addEventListener("click", function () {
+          getJSON("/api/twitch/logout").then(function (r) { tw.me = r; }).catch(function () {}).then(function () {
+            drawAcct(); S.followed.root.classList.add("hidden"); S.followed.count = 0; refreshHome(false);
+          });
+        });
+        acct.appendChild(out);
+      } else if (m.configured) {
+        var b = mk("button", "pill twitch", "Log in with Twitch"); b.type = "button";
+        b.addEventListener("click", function () { location.href = rawUrl("/twitch/login", { next: "/player" + location.search + "#twitch" }); });
+        acct.appendChild(b);
+        acct.appendChild(mk("span", null, "to see who is live among the channels you follow."));
+      } else {
+        acct.appendChild(mk("span", null, "Browsing works without an account. Logging in with Twitch (to see the channels you follow) needs a one-time setup on the Mac."));
+      }
+    }
+    function load(force) {
+      function want(sec, ttl) { return force || stale(sec, ttl); }
+      loadMe().then(function () {
+        drawAcct();
+        if (tw.me && tw.me.logged_in && want(S.followed, 120000)) fill(S.followed, { busy: "Loading the channels you follow…",
+          load: function () { return getJSON("/api/twitch/followed"); }, draw: drawStreams(100),
+          empty: "None of the channels you follow are live right now.",
+          fail: function (err) { return (err.data && err.data.code) === "twitch_login" ? "The Twitch login has expired. Log in again above." : true; } });
+      });
+      if (want(S.games, 180000)) fill(S.games, { cls: "hrow", busy: "Loading categories…", load: function () { return getJSON("/api/twitch/games"); },
+        draw: function (d, box) { (d.games || []).forEach(function (g) { box.appendChild(gameTile(g)); }); return (d.games || []).length; } });
+      if (want(S.live, 180000)) fill(S.live, { busy: "Loading who is live…", load: function () { return getJSON("/api/twitch/live"); },
+        draw: drawStreams(100), empty: "Twitch returned no live streams just now.", fail: true });
+    }
+    drawChips(); load(true);
+    e.onShow = function () { drawChips(); load(false); };
+  };
+  VIEWS.twgame = function (e) {
+    var p = e.params;
+    e.title = p.name || "Category";
+    chanHead(e, { name: p.name, avatar: p.box, boxart: true, sub: "Live on Twitch in this category" });
+    var sec = { root: e.bodyEl, body: e.bodyEl, at: 0, tried: 0, count: 0, loading: false };
+    fill(sec, { busy: "Loading live streams…", load: function () { return getJSON("/api/twitch/live", { game: p.id }); },
+      draw: function (d, box) {
+        if (d.game && d.game.name && !p.name) { p.name = d.game.name; e.title = p.name; e.nameEl.textContent = p.name; if (top() === e) mount(); }
+        return drawStreams(100)(d, box);
+      },
+      empty: "Nobody is live in this category right now.", fail: true });
+  };
+  VIEWS.twchan = function (e) {
+    var p = e.params, known = p.stream || null;      // coming from a live tile, the stream is already known
+    e.title = p.name || p.login;
+    chanHead(e, { name: p.name || p.login, avatar: p.avatar, sub: known ? "Live now" : "Twitch channel", tabs: [["live", "Live"], ["videos", "Videos"]] });
+    var data = null, err = null, waiting = [];
+    function ready(fn) { if (data || err) fn(); else waiting.push(fn); }
+    getJSON("/api/twitch", { channel: p.login }).then(function (d) {
+      data = d;
+      var who = (p.name && (!d.name || d.name.toLowerCase() === String(d.channel || p.login).toLowerCase())) ? p.name : (d.name || d.channel);
+      twRemember(d.channel, who);
+      e.title = who; e.nameEl.textContent = who;
+      var s = d.stream;
+      e.subEl.textContent = d.live ? "Live now" + (s && typeof s.viewers === "number" ? " · " + nfmt(s.viewers) + " watching" : "")
+                          : d.live_checked === false ? "Live status unknown" : "Offline";
+      if (top() === e) mount();
+    }).catch(function (x) { err = x; }).then(function () {
+      waiting.forEach(function (fn) { fn(); }); waiting = [];
+      if (!known && data && !data.live && e.tab === "live" && !e.touched) e.showTab("videos");   // offline: land on the videos
+    });
+    tabSwitcher(e, function (tab, box) {
+      var who = function () { return e.title || p.name || p.login; };
+      if (tab === "live") {
+        var g = mk("div", "grid");
+        if (known) { g.appendChild(twStreamTile(known, true)); box.appendChild(g); }
+        else box.appendChild(spinner("Checking whether " + who() + " is live…"));
+        ready(function () {
+          box.innerHTML = "";
+          if (err && !known) { box.appendChild(note(err.message || "The channel could not be opened.", "Try again", reloadPage)); return; }
+          var s = data && data.stream;
+          if (s) {
+            g.innerHTML = "";
+            g.appendChild(twStreamTile({ login: p.login, name: who(), title: s.title, viewers: s.viewers, url: s.url,
+                                         thumbnail: s.thumbnail || (known && known.thumbnail), game: known ? known.game : "", game_id: known ? known.game_id : "" }, true));
+            box.appendChild(g);
+          } else if (known && (!data || data.live_checked === false)) box.appendChild(g);
+          else box.appendChild(note(who() + " is offline right now.", "Past broadcasts", function () { e.showTab("videos"); }));
+        });
+      } else {
+        box.appendChild(spinner("Loading past broadcasts…"));
+        ready(function () {
+          box.innerHTML = "";
+          if (err) { box.appendChild(note(err.message || "The channel could not be opened.", "Try again", reloadPage)); return; }
+          var vids = data.videos || [];
+          if (data.videos_checked === false) { box.appendChild(note("The past broadcasts could not be loaded just now.", "Try again", reloadPage)); return; }
+          if (!vids.length) { box.appendChild(note(who() + " has no past broadcasts saved.")); return; }
+          var g2 = mk("div", "grid"); vids.forEach(function (v) { g2.appendChild(twVodTile(v, who())); }); box.appendChild(g2);
+        });
+      }
+    });
+    e.showTab("live");
+    Array.prototype.forEach.call(e.node.querySelectorAll(".subtabs .pill"), function (b) { b.addEventListener("click", function () { e.touched = true; }); });
+  };
+
+  // ------------------------------------------------------------ library page
+  // libItems is the server's list; libOrder is what is on screen, in order,
+  // and is also the order "autoplay next" walks.
+  VIEWS.library = function (e) { e.title = "Library"; };
+  var libItems = [], libOrder = [], nextTimer = null;
+  var libSort = "name", autoNextOn = false;
+  try { libSort = localStorage.getItem("bb_sort") === "recent" ? "recent" : "name"; autoNextOn = localStorage.getItem("bb_autonext") === "1"; } catch (e) {}
+  function renderLibrary(lib) {
+    var items = lib.items || [], links = lib.links || [];
     libItems = items; drawAll();
     $("allWrap").classList.toggle("hidden", !items.length);
-    var linksGrid = $("linksGrid"), links = lib.links || [];
-    linksGrid.innerHTML = "";
-    links.forEach(function (l) {
-      var meta = l.live ? "Live" : (l.position > 5 ? "Resume " + fmt(l.position) + (l.duration ? " / " + fmt(l.duration) : "") : (l.duration ? fmt(l.duration) : ""));
-      linksGrid.appendChild(tile({ name: l.name, badge: l.live ? "Live" : "", img: l.thumb || ytThumb(l.src), meta: (meta ? meta + " · " : "") + l.host,
-                                   position: l.position, duration: l.duration,
-                                   onTap: function () { open(l.src, l.name, null); } }));
-    });
+    var linksGrid = $("linksGrid"); linksGrid.innerHTML = "";
+    links.forEach(function (l) { linksGrid.appendChild(linkTile(l)); });
     $("linksWrap").classList.toggle("hidden", !links.length);
     var empty = $("empty");
     if (!items.length) {
@@ -1373,13 +1986,8 @@
       empty.classList.remove("hidden");
     } else empty.classList.add("hidden");
     $("libStatus").textContent = items.length ? items.length + (items.length === 1 ? " title" : " titles") : "";
+    homeLibrary(lib);
   }
-  // ---- library tools: filter, sort, folder groups, autoplay next ----
-  // libItems is the server's list; libOrder is what is on screen, in order,
-  // and is also the order "autoplay next" walks.
-  var libItems = [], libOrder = [], nextTimer = null;
-  var libSort = "name", autoNextOn = false;
-  try { libSort = localStorage.getItem("bb_sort") === "recent" ? "recent" : "name"; autoNextOn = localStorage.getItem("bb_autonext") === "1"; } catch (e) {}
   function drawTools() {
     $("libSort").textContent = "Sort: " + (libSort === "recent" ? "Recently played" : "Name");
     $("autoNext").textContent = "Autoplay next: " + (autoNextOn ? "On" : "Off");
@@ -1399,7 +2007,7 @@
     list.forEach(function (i) {
       if (grouped && (i.folder || "") !== last) {
         last = i.folder || "";
-        if (last) { var h = document.createElement("div"); h.className = "grp"; h.textContent = last; grid.appendChild(h); }
+        if (last) grid.appendChild(mk("div", "grp", last));
       }
       grid.appendChild(itemTile(i));
     });
@@ -1413,12 +2021,12 @@
     return null;
   }
   function offerNext(nx) {               // called by finished(): start it after a short notice
-    var go = function () { clearNext(); open(nx.src, nx.name, 0); };
-    showMsg("Finished. Next: " + nx.name, [["Play now", go], ["Cancel", function () {
+    var go2 = function () { clearNext(); open(nx.src, nx.name, 0); };
+    showMsg("Finished. Next: " + nx.name, [["Play now", go2], ["Cancel", function () {
       clearNext();
       showMsg("Finished", [["Play again", function () { ensureAudio(); playAt(cur.src, 0); }], [backName(), toLibrary]]);
     }]]);
-    nextTimer = setTimeout(go, 6000);
+    nextTimer = setTimeout(go2, 6000);
   }
   $("libSearch").addEventListener("input", drawAll);
   $("libSort").addEventListener("click", function () {
@@ -1446,296 +2054,11 @@
       }
     } catch (e) {
       $("libStatus").textContent = "Cannot reach the stream server at " + BASE + " (" + e.message + ")";
+      home.libSeen = true; homeCheck();
     }
   }
-  $("libRefresh").addEventListener("click", function () { loadLibrary.again = false; loadLibrary(); buildShelves(); });
   $("testBtn").addEventListener("click", function () { open("test", "Test pattern", null); });
 
-  // ------------------------------------------------------------ YouTube view
-  // Search and the account feeds run on the server (yt-dlp). The feeds use
-  // the owner's own YouTube login when he has connected it on the Mac.
-  // A result plays through the same /play pipeline as a pasted link.
-  var yt = { seq: 0, query: "", tiles: {} };
-  function ytTile(r) {
-    var bits = [];
-    if (r.live) bits.push("Live now");
-    else if (r.position > 5) bits.push("Resume " + fmt(r.position));
-    if (r.channel) bits.push(r.channel);
-    var el = tile({ name: r.title, meta: bits.join(" · "), img: r.thumbnail, badge: r.live ? "Live" : "",
-                    corner: !r.live && r.duration ? fmt(r.duration) : "", position: r.position, duration: r.duration,
-                    onTap: function () { $("ytInput").blur(); open(r.url, r.title, null); } });
-    if (r.channel_id) {           // the channel name under a video opens that channel
-      var mt = el.querySelector(".meta");
-      if (mt) {
-        mt.classList.add("metaLink");
-        mt.addEventListener("click", function (e) {
-          e.stopPropagation(); e.preventDefault();
-          openChannel({ id: r.channel_id, name: r.channel, handle: "", subs: "", avatar: null });
-        });
-      }
-    }
-    yt.tiles[r.url] = { el: el, r: r };
-    return el;
-  }
-  function ytMarkProgress(src, pos) {    // show the resume point on the tile just watched
-    var t = yt.tiles[src];
-    if (!t || t.r.live || !t.el.parentNode) return;
-    t.r.position = pos || 0;
-    t.el.parentNode.replaceChild(ytTile(t.r), t.el);
-  }
-  function ytNote(text) { var n = $("ytNote"); n.textContent = text || ""; n.classList.toggle("hidden", !text); }
-  function hideChanUI() {
-    $("chanRow").classList.add("hidden"); $("chanTiles").innerHTML = "";
-    $("chanHead").classList.add("hidden");
-  }
-  async function ytSearch(q) {
-    q = (q || "").trim();
-    if (!q) { $("ytInput").focus(); return; }
-    var seq = ++yt.seq;
-    yt.query = q; yt.tiles = {};
-    $("ytInput").blur();
-    hideChanUI();
-    $("ytGrid").innerHTML = ""; ytNote("");
-    $("ytBusy").classList.remove("hidden");
-    window.scrollTo(0, 0);
-    // channels matching the search ride along above the videos
-    getJSON("/api/ytchannels", { q: q }).then(function (cd) {
-      if (seq !== yt.seq) return;
-      var chans = (cd && cd.channels) || [];
-      if (!chans.length) return;
-      var row = $("chanTiles"); row.innerHTML = "";
-      chans.forEach(function (c) { row.appendChild(chanTile(c)); });
-      $("chanRow").classList.remove("hidden");
-    }).catch(function () {});
-    try {
-      var d = await getJSON("/api/ytsearch", { q: q });
-      if (seq !== yt.seq) return;
-      var res = d.results || [];
-      res.forEach(function (r) { $("ytGrid").appendChild(ytTile(r)); });
-      if (!res.length) ytNote("No videos found for \u201c" + q + "\u201d.");
-    } catch (e) {
-      if (seq !== yt.seq) return;
-      ytNote(e.message || "The search failed.");
-    }
-    $("ytBusy").classList.add("hidden");
-  }
-  // ------------------------------------------------------------ channels
-  var chan = { id: "", name: "", tab: "videos" };
-  function chanTile(c) {
-    var b = document.createElement("button"); b.className = "chanTile"; b.type = "button";
-    if (c.avatar) { var img = new Image(); img.alt = ""; img.loading = "lazy"; img.referrerPolicy = "no-referrer"; img.src = c.avatar; img.onerror = function () { img.remove(); }; b.appendChild(img); }
-    var nm = document.createElement("div"); nm.className = "cn"; nm.textContent = c.name || c.handle || "Channel"; b.appendChild(nm);
-    var sub = document.createElement("div"); sub.className = "cs"; sub.textContent = [c.handle, c.subs].filter(Boolean).join(" · "); b.appendChild(sub);
-    b.addEventListener("click", function () { openChannel(c); });
-    return b;
-  }
-  function chanMarkTab() {
-    document.querySelectorAll("#chanTabs [data-ctab]").forEach(function (b) {
-      b.classList.toggle("on", b.getAttribute("data-ctab") === chan.tab);
-    });
-  }
-  function openChannel(c) {
-    chan = { id: c.id || "", name: c.name || "", tab: "videos", avatar: c.avatar || null, sub: [c.handle, c.subs].filter(Boolean).join(" · ") };
-    if (!chan.id && c.handle) chan.id = c.handle;
-    $("chanRow").classList.add("hidden");
-    var av = $("chanAvatar");
-    if (chan.avatar) { av.src = chan.avatar; av.classList.remove("hidden"); } else av.classList.add("hidden");
-    $("chanName").textContent = chan.name || "Channel";
-    $("chanSub").textContent = chan.sub || "";
-    $("chanHead").classList.remove("hidden");
-    ytChannel("videos");
-  }
-  async function ytChannel(tab) {
-    chan.tab = tab || "videos"; chanMarkTab();
-    var seq = ++yt.seq;
-    yt.query = ""; yt.tiles = {};
-    ytMarkTab("");
-    $("ytGrid").innerHTML = ""; ytNote("");
-    ytBusyText("Loading the channel…");
-    $("ytBusy").classList.remove("hidden");
-    window.scrollTo(0, 0);
-    try {
-      var d = await getJSON("/api/ytchannel", { c: chan.id, tab: chan.tab });
-      if (seq !== yt.seq) return;
-      if (d.channel && d.channel.name) { $("chanName").textContent = d.channel.name; chan.name = d.channel.name; }
-      var res = d.results || [];
-      res.forEach(function (r) { $("ytGrid").appendChild(ytTile(r)); });
-      if (!res.length) ytNote(chan.tab === "streams" ? "This channel is not live right now and has no recent streams listed." : "No videos listed for this channel.");
-    } catch (e) {
-      if (seq !== yt.seq) return;
-      if (e.code === 404 || (e.data && e.data.code === 404)) ytNote("Channel browsing needs the Mac server update. Ask Beans, it is one restart.");
-      else ytNote(e.message || "That channel failed to load.");
-    }
-    $("ytBusy").classList.add("hidden");
-  }
-  document.querySelectorAll("#chanTabs [data-ctab]").forEach(function (b) {
-    b.addEventListener("click", function () { ytChannel(b.getAttribute("data-ctab")); });
-  });
-  $("chanBack").addEventListener("click", function () {
-    hideChanUI();
-    if (yt.account) ytFeed("home", "Home");
-    else { ++yt.seq; yt.tiles = {}; $("ytGrid").innerHTML = ""; ytNote(""); ytMarkTab(""); }
-  });
-  // ------------------------------------------------------------ home shelves
-  // A YouTube-style home: browsable shelves that fill themselves in and
-  // refresh while the home screen sits open. With the account connected the
-  // Home tab above carries his real recommendations; the shelves are the
-  // always-there browse layer under it.
-  var SHELVES = [
-    { title: "Trending", q: "trending videos" },
-    { title: "Music", q: "music videos" },
-    { title: "Gaming", q: "gaming" },
-    { title: "News", q: "news today" }
-  ];
-  async function buildShelves() {
-    var wrap = $("shelves");
-    SHELVES.forEach(function (s) {
-      var sec = document.getElementById("shelf-" + s.title);
-      if (!sec) {
-        sec = document.createElement("div"); sec.className = "shelf"; sec.id = "shelf-" + s.title;
-        var h = document.createElement("h2"); h.textContent = s.title; sec.appendChild(h);
-        var g = document.createElement("div"); g.className = "grid"; sec.appendChild(g);
-        wrap.appendChild(sec);
-      }
-      var grid = sec.querySelector(".grid");
-      getJSON("/api/ytsearch", { q: s.q }).then(function (d) {
-        var res = (d.results || []).slice(0, 12);
-        grid.innerHTML = "";
-        res.forEach(function (r) { grid.appendChild(ytTile(r)); });
-        sec.classList.toggle("hidden", !res.length);
-      }).catch(function () { sec.classList.add("hidden"); });
-    });
-  }
-  function ytBusyText(t) { var s = document.querySelector("#ytBusy span"); if (s) s.textContent = t; }
-  function ytMarkTab(feed) {
-    document.querySelectorAll("#ytTabs [data-feed]").forEach(function (b) {
-      b.classList.toggle("on", b.getAttribute("data-feed") === feed);
-    });
-  }
-  async function ytFeed(feed, label) {
-    var seq = ++yt.seq;
-    yt.query = ""; yt.tiles = {};
-    hideChanUI();
-    ytMarkTab(feed);
-    $("ytGrid").innerHTML = ""; ytNote("");
-    ytBusyText("Loading your " + label + "…");
-    $("ytBusy").classList.remove("hidden");
-    window.scrollTo(0, 0);
-    try {
-      var d = await getJSON("/api/ytfeed", { feed: feed });
-      if (seq !== yt.seq) return;
-      var res = d.results || [];
-      res.forEach(function (r) { $("ytGrid").appendChild(ytTile(r)); });
-      if (!res.length) ytNote("Nothing in your " + label + " right now.");
-    } catch (e) {
-      if (seq !== yt.seq) return;
-      var code = (e.data && e.data.code) || "";
-      if (code === "account_off") ytNote("Your YouTube account is not connected yet. It takes one small file on the Mac: ask Beans to finish the setup.");
-      else if (code === "account_expired") ytNote("YouTube did not accept the saved login. Fresh cookies are needed: ask Beans to renew them.");
-      else ytNote(e.message || "That feed failed to load.");
-    }
-    $("ytBusy").classList.add("hidden");
-  }
-  document.querySelectorAll("#ytTabs [data-feed]").forEach(function (b) {
-    b.addEventListener("click", function () { ytFeed(b.getAttribute("data-feed"), b.textContent); });
-  });
-  $("ytForm").addEventListener("submit", function (e) { e.preventDefault(); ytMarkTab(""); ytBusyText("Searching YouTube…"); ytSearch($("ytInput").value); });
-  // ------------------------------------------------------------ Twitch section
-  // Twitch has no search through yt-dlp, so a channel is opened by name.
-  // The server lists it (/api/twitch); a tile plays through the same /play
-  // pipeline as a pasted link, by its Twitch URL.
-  var tw = { seq: 0, open: "", tiles: {}, chans: [] };
-  try {
-    var twSaved = JSON.parse(localStorage.getItem("bb_twitch") || "[]");
-    if (Array.isArray(twSaved)) tw.chans = twSaved.filter(function (c) { return c && typeof c.id === "string"; }).slice(0, 24);
-  } catch (e) {}
-  function twSave() { try { localStorage.setItem("bb_twitch", JSON.stringify(tw.chans)); } catch (e) {} }
-  function twDrawChips() {
-    var box = $("twChips"); box.innerHTML = "";
-    tw.chans.forEach(function (c) {
-      var chip = document.createElement("span"); chip.className = "chip" + (c.id === tw.open ? " on" : "");
-      var go = document.createElement("button"); go.className = "go"; go.type = "button"; go.textContent = c.name || c.id;
-      go.addEventListener("click", function () { twOpenChannel(c.id); });
-      var x = document.createElement("button"); x.className = "x"; x.type = "button"; x.textContent = "\u00d7";
-      x.setAttribute("aria-label", "Remove " + (c.name || c.id));
-      x.addEventListener("click", function () {
-        tw.chans = tw.chans.filter(function (o) { return o.id !== c.id; });
-        twSave(); twDrawChips();
-      });
-      chip.appendChild(go); chip.appendChild(x); box.appendChild(chip);
-    });
-    $("twChipsWrap").classList.toggle("hidden", !tw.chans.length);
-  }
-  function twRemember(id, name) {        // the newest opened channel goes first
-    tw.chans = [{ id: id, name: name || id }].concat(tw.chans.filter(function (o) { return o.id !== id; })).slice(0, 24);
-    twSave();
-  }
-  function twVodTile(v, who) {
-    var bits = [];
-    if (v.position > 5) bits.push("Resume " + fmt(v.position));
-    bits.push(who);
-    var el = tile({ name: v.title, meta: bits.join(" \u00b7 "), img: v.thumbnail, corner: v.duration ? fmt(v.duration) : "",
-                    position: v.position, duration: v.duration,
-                    onTap: function () { open(v.url, v.title, null); } });
-    tw.tiles[v.url] = { el: el, v: v, who: who };
-    return el;
-  }
-  function twMarkProgress(src, pos) {    // show the resume point on the broadcast just watched
-    var t = tw.tiles[src];
-    if (!t || !t.el.parentNode) return;
-    t.v.position = pos || 0;
-    t.el.parentNode.replaceChild(twVodTile(t.v, t.who), t.el);
-  }
-  function twNote(text) { var n = $("twNote"); n.textContent = text || ""; n.classList.toggle("hidden", !text); }
-  function twCloseChannel() {
-    tw.seq++; tw.open = ""; tw.tiles = {};
-    $("twGrid").innerHTML = ""; twNote("");
-    $("twChan").classList.add("hidden"); $("twBusy").classList.add("hidden");
-    twDrawChips();
-  }
-  async function twOpenChannel(name) {
-    name = (name || "").trim();
-    if (!name) { $("twInput").focus(); return; }
-    var seq = ++tw.seq;
-    tw.tiles = {};
-    $("twInput").blur();
-    $("twGrid").innerHTML = ""; twNote("");
-    $("twChan").classList.add("hidden");
-    $("twBusy").classList.remove("hidden");
-    try {
-      var d = await getJSON("/api/twitch", { channel: name });
-      if (seq !== tw.seq) return;
-      var who = d.name || d.channel, vids = d.videos || [], grid = $("twGrid");
-      tw.open = d.channel;
-      twRemember(d.channel, who);
-      $("twInput").value = "";
-      $("twWho").textContent = who;
-      $("twState").textContent = d.live ? "Live now" : d.live_checked === false ? "Live status unknown" : "Offline";
-      if (d.live && d.stream) {
-        var s = d.stream, meta = ["Live now"];
-        if (typeof s.viewers === "number") meta.push(s.viewers.toLocaleString() + " watching");
-        grid.appendChild(tile({ name: s.title || who, meta: meta.join(" \u00b7 "), img: s.thumbnail, badge: "Live",
-                                onTap: function () { open(s.url, s.title || who, null); } }));
-      }
-      vids.forEach(function (v) { grid.appendChild(twVodTile(v, who)); });
-      if (d.videos_checked === false) twNote("The past broadcasts could not be loaded just now. Tap the channel again to retry.");
-      else if (!vids.length) twNote(d.live ? "No past broadcasts are saved on this channel." : who + " is offline and has no past broadcasts saved.");
-      $("twChan").classList.remove("hidden");
-    } catch (e) {
-      if (seq !== tw.seq) return;
-      tw.open = "";
-      twNote(e.message || "The channel could not be opened.");
-    }
-    twDrawChips();
-    $("twBusy").classList.add("hidden");
-  }
-  $("twForm").addEventListener("submit", function (e) { e.preventDefault(); twOpenChannel($("twInput").value); });
-  $("twClose").addEventListener("click", twCloseChannel);
-  $("twOpen").addEventListener("click", function () {
-    $("twitch").scrollIntoView();
-    if (!tw.open && !tw.chans.length) $("twInput").focus();
-  });
-  twDrawChips();
   // ------------------------------------------------------------ boot
   (async function () {
     baseMode = "jpeg";
@@ -1745,25 +2068,21 @@
         if (sup && sup.supported) baseMode = "h264";
       } catch (e) {}
     }
+    buildHome();
+    mount();                             // Home is on screen and filling before anything else is known
     loadLibrary();
-    buildShelves();
-    loadLibrary();
-    if (location.hash === "#twitch") { var twEl = $("twitch"); if (twEl) twEl.scrollIntoView(); }
-    buildShelves();
-    // With the owner's account connected, his recommendations are simply
-    // there on the home screen, no tap needed. Public mode stays quiet.
-    try {
-      var st = await getJSON("/status.json");
-      yt.account = !!(st && st.account);
-      if (yt.account) { ytMarkTab("home"); ytFeed("home", "Home"); }
-    } catch (e) {}
-    // The home screen keeps itself current while it sits open.
+    if (location.hash === "#twitch") go("twitch", {}, { reset: true });
+    else if (location.hash === "#youtube") go("yt", {}, { reset: true });
+    // What is connected decides two more Home blocks: the owner's YouTube
+    // recommendations and the Twitch channels he follows.
+    var st = getJSON("/status.json").then(function (s) { state.account = !!s.account; state.ytdlp = s.ytdlp !== false; })
+      .catch(function () { state.account = false; });
+    await Promise.all([st, loadMe()]);
+    refreshHome(false);
+    // Home keeps itself current while it sits open.
     setInterval(function () {
-      if (!$("player").classList.contains("hidden")) return;
-      buildShelves();
-      var chanOpen = !$("chanHead").classList.contains("hidden");
-      if (yt.account && !chanOpen && document.querySelector('#ytTabs [data-feed="home"].on')) ytFeed("home", "Home");
-    }, 15 * 60 * 1000);
+      if (ui.view === "library" && top() === home && !document.hidden) { refreshHome(false); loadLibrary(); }
+    }, 5 * 60 * 1000);
   })();
 })();
 </script>

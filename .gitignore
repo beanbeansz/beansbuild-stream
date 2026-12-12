@@ -3,3 +3,7 @@ positions.json.tmp
 .thumbs/
 __pycache__/
 *.log
+youtube-cookies.txt
+twitch-app.json
+twitch-token.json
+twitch-token.json.tmp
