@@ -190,24 +190,40 @@ Leaving the player returns to the page the video was picked from.
 The first shelf on Home, from `/api/picks`: up to 24 videos, built in this
 order and without repeats:
 
-1. the owner's YouTube Home feed (his real recommendations, needs the
-   cookies file), in YouTube's own order;
-2. the newest from his subscriptions (8 places are kept for them when the
-   Home feed alone could fill the shelf);
-3. `picks.json` next to `stream_server.py`, only for the places still open:
-   each search term and each channel takes turns, dated videos newest first.
+1. `"videos"` in `picks.json` next to `stream_server.py`: the owner's
+   recommendations as captured by a refresh job outside this server, in
+   file order;
+2. his YouTube Home feed, read live (needs the cookies file), in
+   YouTube's own order;
+3. the newest from his subscriptions (8 places are kept for them when the
+   Home feed alone could fill what is left);
+4. `"searches"` and `"channels"` in `picks.json`, only for the places still
+   open: each takes turns, dated videos newest first.
 
 ```json
-{"searches": ["Cybertruck", "Marvel Rivals"], "channels": ["@handle", "UC…"]}
+{"videos": [{"id": "dQw4w9WgXcQ", "title": "…", "channel": "…", "thumb": "https://…"}],
+ "searches": ["Cybertruck", "Marvel Rivals"],
+ "channels": ["@handle", "UC…"]}
 ```
 
-When the account feeds fill the shelf, `picks.json` is not used. When the
-cookies are missing, stale or the feeds come back empty, the shelf is
-filled from `picks.json` alone. A source that fails is skipped. With no
-cookies and no `picks.json` the answer is an empty list and the player
-hides the shelf. The file is read on each use (no restart after an edit);
-the merged shelf is kept 10 minutes, and an older shelf is shown while a
-new one is built. Home shows the first 12; the shelf title opens all 24.
+A video entry needs a valid 11-character `id`; `title`, `channel` and
+`thumb` (an `https` picture address, else YouTube's own picture is used)
+are shown as given, and `channel_id` and `duration` (seconds) are used
+when present. Entries that are unusable or repeated are skipped.
+
+A source is only asked while places are open: 24 listed videos mean no
+feed or search call at all. When the cookies are missing, stale or the
+feeds come back empty, the rest of the shelf comes from the searches and
+channels. A source that fails is skipped. With no cookies and no
+`picks.json` (or an unreadable one) the answer is an empty list and the
+player hides the shelf.
+
+`picks.json` is read again whenever it changes (no restart), and a change
+is served on the next request. The refresh job should write a temporary
+file and rename it over `picks.json`, so the server never reads half a
+file. Otherwise the merged shelf is kept 10 minutes, and an older shelf is
+shown while a new one is built. Home shows the first 12; the shelf title
+opens all 24.
 
 ### Twitch data and login
 
@@ -235,6 +251,11 @@ Twitch (scope `user:read:follows` only), Twitch returns to
 the page. It is refreshed when needed; Log out revokes and deletes it.
 `/twitch/callback` is the one address that answers without the `--token`
 cookie; it only accepts a one-time state the server issued minutes earlier.
+
+On the public web data the top-streams list is asked for sorted by
+viewers; if Twitch gives nothing for that, it is built from the live
+streams of the top 8 categories, merged and sorted by viewers (the log
+says which was used).
 
 Lists are cached (live and categories 3 minutes, followed 90 seconds), so
 the page can be refreshed freely without many requests to Twitch.
@@ -289,7 +310,7 @@ All need the cookie (or `?k=<token>`) when `--token` is set; otherwise `401`.
 | `/api/library` | `{media, items: [{name, src, folder, size, mtime, position, duration, updated}], links: [{name, src, host, position, duration, live, updated}], link_support, now}` |
 | `/api/ytsearch?q=Q` | `{query, results: [{id, url, title, channel, duration, live, thumbnail, position}], cached}`. `duration` is `null` for live results; `position` is the saved resume point |
 | `/api/ytchannel?channel=C&tab=videos\|streams` | a YouTube channel's uploads or live streams. `C` is `@handle` or a `UC…` id (`c=` still works for other callers; the player's own `c` is its viewer id) |
-| `/api/picks` | the Picked for you shelf: `{configured, results: [video…], account, sources, failed, cached}`; `account` is how many came from the account feeds. Always `200` |
+| `/api/picks` | the Picked for you shelf: `{configured, results: [video…], listed, account, sources, failed, cached}`; `listed` is how many came from `videos` in `picks.json`, `account` how many from the live account feeds. Always `200` |
 | `/api/twitch/live` `?game=ID` | top live streams, or those of one category: `{source, streams: [{login, name, title, game, game_id, viewers, thumbnail, avatar, url}], game}` |
 | `/api/twitch/games` | top categories `{source, games: [{id, name, box}]}` |
 | `/api/twitch/search?q=Q` | Twitch channels, live ones with their stream |
