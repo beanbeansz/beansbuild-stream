@@ -5,183 +5,226 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="data:,">
-<title>Mac Stream · BeansBuild</title>
+<title>Aaron's Cybertruck Stream</title>
 <style>
+  :root {
+    --bg: #0a0a0c; --s1: #131316; --s2: #1b1b20; --s3: #26262d; --line: rgba(255,255,255,.09); --line2: rgba(255,255,255,.18);
+    --ink: #f4f4f5; --ink2: #d4d4d8; --mut: #a1a1aa; --dim: #71717a; --acc: #e11d48; --acc2: #fb7185;
+    --pad: clamp(18px, 4vw, 56px); --r: 16px; --ease: cubic-bezier(.2, .7, .2, 1);
+  }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; height: 100%; background: #0b0b0c; color: #f5f5f4; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
   button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+  svg.ic { width: 26px; height: 26px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+  svg.ic .f { fill: currentColor; stroke: none; }
+  svg.ic text { fill: currentColor; stroke: none; font-size: 7.2px; font-weight: 700; font-family: inherit; }
   .hidden { display: none !important; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pageIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes popIn { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+  @keyframes shimmer { from { background-position: 180% 0; } to { background-position: -80% 0; } }
 
-  /* ---- library ---- */
-  #library { min-height: 100%; padding: 28px clamp(18px, 4vw, 56px) 60px; }
-  #libHead { display: flex; align-items: center; gap: 16px; margin-bottom: 8px; }
-  #libHead h1 { font-size: 30px; font-weight: 650; margin: 0; letter-spacing: .01em; }
-  #libStatus { color: #a1a1aa; font-size: 16px; margin-right: auto; }
-  .pill { font-size: 18px; font-weight: 600; padding: 0 24px; height: 60px; border-radius: 14px; background: #1c1c1e; border: 1px solid #3f3f46; display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; }
-  .pill:active { background: #2a2a2e; }
-  .pill.accent { background: #e11d48; border-color: #e11d48; color: #fff; }
-  h2 { font-size: 15px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase; color: #a1a1aa; margin: 34px 0 14px; }
-  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
-  .tile { display: flex; flex-direction: column; text-align: left; background: #18181b; border: 1px solid #27272a; border-radius: 16px; overflow: hidden; min-height: 150px; }
-  .tile:active { background: #232326; border-color: #52525b; }
-  .tile:focus-visible { outline: 3px solid #f5f5f4; outline-offset: 2px; }
-  .thumb { position: relative; width: 100%; aspect-ratio: 16 / 9; background: linear-gradient(140deg, #2b2b31, #151517); display: flex; align-items: center; justify-content: center; font-size: 54px; font-weight: 700; color: #52525b; overflow: hidden; }
-  .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  .thumb .badge { position: absolute; left: 10px; top: 10px; background: #e11d48; color: #fff; font-size: 13px; font-weight: 700; letter-spacing: .08em; padding: 4px 9px; border-radius: 7px; text-transform: uppercase; }
-  .thumb .prog { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(255,255,255,.18); }
-  .thumb .prog i { display: block; height: 100%; background: #e11d48; }
-  .tile .name { font-size: 20px; font-weight: 600; padding: 12px 14px 2px; line-height: 1.2; overflow-wrap: anywhere; }
-  .tile .meta { font-size: 15px; color: #a1a1aa; padding: 0 14px 14px; }
-  #empty { color: #a1a1aa; font-size: 18px; line-height: 1.5; max-width: 760px; }
-  #empty code { background: #1c1c1e; padding: 2px 7px; border-radius: 6px; color: #e4e4e7; }
-  /* ---- youtube ---- */
-  #youtube { min-height: 100%; padding: 28px clamp(18px, 4vw, 56px) 60px; }
-  #ytHead { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
-  #ytHead h1 { font-size: 30px; font-weight: 650; margin: 0 auto 0 0; }
-  #ytForm { display: flex; gap: 12px; }
-  #ytForm input { flex: 1; min-width: 0; height: 76px; font: inherit; font-size: 26px; padding: 0 24px; border-radius: 18px; border: 2px solid #3f3f46; background: #121214; color: #fff; -webkit-appearance: none; appearance: none; }
-  #ytForm input:focus { outline: none; border-color: #f5f5f4; }
-  #ytForm .pill { height: 76px; font-size: 22px; padding: 0 34px; border-radius: 18px; }
-  /* ---- home shelves + channel browsing ---- */
-  .shelf { margin-top: 44px; }
-  .shelf h2, #chanRow h2 { font-size: 26px; font-weight: 650; margin: 0 0 16px; }
-  .shelf .grid { gap: 20px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-  .shelf .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0; margin-bottom: 4px; }
-  #chanRow { margin-top: 30px; }
-  #chanTiles { display: flex; gap: 26px; flex-wrap: wrap; }
-  .chanTile { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 168px; background: none; border: 0; color: #fff; font: inherit; cursor: pointer; padding: 6px 0; }
-  .chanTile img { width: 104px; height: 104px; border-radius: 50%; object-fit: cover; background: #27272a; }
-  .chanTile .cn { font-size: 19px; font-weight: 600; text-align: center; line-height: 1.25; }
-  .chanTile .cs { font-size: 15px; color: #a1a1aa; text-align: center; }
-  #chanHead { display: flex; align-items: center; gap: 20px; margin-top: 30px; flex-wrap: wrap; }
-  #chanHead img { width: 84px; height: 84px; border-radius: 50%; object-fit: cover; background: #27272a; }
-  #chanName { font-size: 28px; font-weight: 650; }
-  #chanSub { font-size: 17px; color: #a1a1aa; margin-top: 3px; }
-  #chanTabs { display: flex; gap: 10px; margin-left: auto; }
-  #chanTabs .pill.on { background: #f5f5f4; color: #09090b; border-color: #f5f5f4; }
-  .metaLink { text-decoration: underline; text-underline-offset: 3px; }
-  #ytTabs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
-  #ytTabs .pill { height: 54px; font-size: 19px; padding: 0 24px; border-radius: 14px; }
-  #ytTabs .pill.on { background: #f5f5f4; color: #09090b; border-color: #f5f5f4; }
-  #ytBusy { display: flex; align-items: center; gap: 18px; margin-top: 40px; font-size: 22px; color: #d4d4d8; }
-  #ytBusy i { width: 44px; height: 44px; border-radius: 50%; border: 5px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin .9s linear infinite; }
-  #ytNote { margin-top: 40px; font-size: 22px; color: #d4d4d8; line-height: 1.45; max-width: 900px; overflow-wrap: anywhere; }
-  #ytGrid { margin-top: 26px; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-  #ytGrid .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0; margin-bottom: 4px; }
-  .thumb .corner { position: absolute; right: 10px; bottom: 12px; background: rgba(0,0,0,.82); color: #fff; font-size: 15px; font-weight: 600; padding: 3px 8px; border-radius: 7px; font-variant-numeric: tabular-nums; }
-  /* ---- twitch (a section of the home screen) ---- */
-  #twForm { display: flex; gap: 12px; max-width: 900px; }
-  #twForm input { flex: 1; min-width: 0; height: 60px; font: inherit; font-size: 18px; padding: 0 18px; border-radius: 14px; border: 1px solid #3f3f46; background: #121214; color: #fff; }
-  #twChipsWrap { margin-top: 16px; }
-  #twChipsWrap .lbl, #twChanHead .state { font-size: 16px; color: #a1a1aa; }
-  #twChips { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
-  .chip { display: inline-flex; align-items: stretch; height: 60px; border-radius: 14px; background: #1c1c1e; border: 1px solid #3f3f46; overflow: hidden; }
-  .chip.on { border-color: #f5f5f4; }
-  .chip .go { font-size: 18px; font-weight: 600; padding: 0 8px 0 22px; }
-  .chip .x { width: 54px; font-size: 26px; color: #a1a1aa; }
-  .chip button:active { background: #2a2a2e; }
-  #twBusy { display: flex; align-items: center; gap: 14px; margin-top: 22px; font-size: 18px; color: #d4d4d8; }
-  #twBusy i { width: 32px; height: 32px; border-radius: 50%; border: 4px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin .9s linear infinite; }
-  #twNote { margin-top: 22px; font-size: 18px; color: #d4d4d8; line-height: 1.45; max-width: 900px; overflow-wrap: anywhere; }
-  #twChanHead { display: flex; align-items: center; gap: 14px; margin: 24px 0 14px; }
-  #twChanHead .who { font-size: 24px; font-weight: 650; overflow-wrap: anywhere; }
-  #twChanHead .state { margin-right: auto; }
-  #twGrid .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0; margin-bottom: 4px; }
-  /* ---- library tools: filter, sort, autoplay, folder headers ---- */
-  #libTools { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
-  #libTools input { flex: 1; min-width: 220px; max-width: 520px; height: 60px; font: inherit; font-size: 18px; padding: 0 18px; border-radius: 14px; border: 1px solid #3f3f46; background: #121214; color: #fff; }
-  #libTools .pill.on { background: #e11d48; border-color: #e11d48; color: #fff; }
-  .grid .grp { grid-column: 1 / -1; font-size: 19px; font-weight: 600; color: #d4d4d8; margin: 10px 0 -4px; padding-bottom: 6px; border-bottom: 1px solid #27272a; }
-  .grid .grp:first-child { margin-top: 0; }
-  #libNone { color: #a1a1aa; font-size: 18px; }
-  #libFoot { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
+  /* ---- buttons ---- */
+  .pill { font-size: 18px; font-weight: 600; padding: 0 24px; height: 60px; border-radius: 30px; background: var(--s2); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; gap: 10px; white-space: nowrap; transition: background .15s, border-color .15s, transform .1s; }
+  .pill:active { background: var(--s3); transform: scale(.97); }
+  .pill:focus-visible, .tile:focus-visible, .ctl:focus-visible, .svc:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+  .pill.accent { background: var(--acc); border-color: var(--acc); color: #fff; }
+  .pill.accent:active { background: #be123c; }
+  .pill.on { background: var(--ink); color: #09090b; border-color: var(--ink); }
+  .pill.icon { width: 60px; padding: 0; }
+  .pill.twitch { background: #9146ff; border-color: #9146ff; color: #fff; }
 
-  /* ---- browsing: bar, tabs, pages, shelves ---- */
-  #library { padding-top: 0; }
-  #bar { position: sticky; top: 0; z-index: 5; background: #0b0b0c; margin: 0 calc(-1 * clamp(18px, 4vw, 56px)); padding: 18px clamp(18px, 4vw, 56px) 12px; border-bottom: 1px solid #1f1f23; }
+  /* ---- browsing shell: bar, tabs, crumbs ---- */
+  #library { min-height: 100%; padding: 0 var(--pad) 72px; }
+  #bar { position: sticky; top: 0; z-index: 5; margin: 0 calc(-1 * var(--pad)); padding: 16px var(--pad) 12px; background: rgba(10,10,12,.94); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
   #barTop { display: flex; align-items: center; gap: 16px; }
-  #navTitle { font-size: 26px; font-weight: 650; margin: 0; letter-spacing: .01em; white-space: nowrap; cursor: pointer; }
-  #barTop #ytForm { flex: 1; min-width: 0; }
-  #ytForm input, #ytForm .pill { height: 64px; font-size: 22px; }
+  #navTitle { display: flex; align-items: center; gap: 14px; font-size: 24px; font-weight: 700; margin: 0; letter-spacing: -.01em; white-space: nowrap; cursor: pointer; }
+  #navTitle .logo { width: 46px; height: 46px; border-radius: 13px; background: linear-gradient(140deg, #fb7185, #e11d48 55%, #9f1239); display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 18px rgba(225,29,72,.35); flex: none; }
+  #navTitle .logo svg { width: 22px; height: 22px; fill: #fff; }
+  #ytForm { display: flex; gap: 10px; flex: 1; min-width: 0; margin-left: 8px; }
+  #ytForm .field { position: relative; flex: 1; min-width: 0; }
+  #ytForm .field svg { position: absolute; left: 22px; top: 50%; margin-top: -13px; color: var(--mut); pointer-events: none; }
+  #ytForm input { width: 100%; height: 64px; font: inherit; font-size: 21px; padding: 0 24px 0 62px; border-radius: 32px; border: 1px solid var(--line2); background: var(--s1); color: #fff; -webkit-appearance: none; appearance: none; transition: border-color .15s, background .15s; }
+  #ytForm input::placeholder { color: var(--dim); }
+  #ytForm input:focus { outline: none; border-color: var(--ink); background: var(--s2); }
+  #ytForm .pill { height: 64px; font-size: 20px; padding: 0 30px; }
   #navTabs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
-  #navTabs .pill, .subtabs .pill { height: 56px; font-size: 19px; border-radius: 14px; }
-  #navTabs .pill.on, .subtabs .pill.on { background: #f5f5f4; color: #09090b; border-color: #f5f5f4; }
-  #navTabs #libStatus { margin-left: auto; }
-  #crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 10px; font-size: 18px; color: #a1a1aa; }
-  #crumbs button { padding: 8px 10px; border-radius: 10px; color: #d4d4d8; text-decoration: underline; text-underline-offset: 4px; }
-  #crumbs button:active { background: #232326; }
+  #navTabs .pill, .subtabs .pill { height: 56px; font-size: 19px; }
+  #navTabs .pill svg { width: 24px; height: 24px; }
+  #libStatus { color: var(--mut); font-size: 16px; margin-left: auto; }
+  #crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 10px; font-size: 18px; color: var(--mut); }
+  #crumbs button { padding: 8px 10px; border-radius: 10px; color: var(--ink2); text-decoration: underline; text-underline-offset: 4px; }
+  #crumbs button:active { background: var(--s3); }
   #crumbs .here { padding: 8px 10px; color: #fff; font-weight: 600; }
-  .page { padding-top: 6px; }
+
+  /* ---- pages, shelves, tiles ---- */
+  .page { padding-top: 6px; animation: pageIn .26s var(--ease) both; }
   .page > h2:first-child, .page > .shelf:first-child { margin-top: 26px; }
+  h2 { font-size: 15px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase; color: var(--mut); margin: 34px 0 14px; }
+  .shelf { margin-top: 44px; }
+  .shelf h2 { font-size: 27px; font-weight: 700; letter-spacing: -.01em; text-transform: none; color: #fff; margin: 0 0 16px; }
   .shelf .body { min-height: 40px; }
-  .shelfLink { display: inline-flex; align-items: center; gap: 10px; font: inherit; color: #fff; padding: 6px 0; }
-  .shelfLink .chev { font-size: 30px; line-height: 1; color: #a1a1aa; }
-  .shelfLink:active { color: #d4d4d8; }
-  .shelf h2 { text-transform: none; letter-spacing: 0; color: #fff; }
-  div.tile { cursor: pointer; }
-  .tlink { text-decoration: underline; text-underline-offset: 3px; color: #d4d4d8; padding: 6px 0; margin: -6px 0; }
+  .shelfLink { display: inline-flex; align-items: center; gap: 6px; font: inherit; color: #fff; padding: 6px 0; }
+  .shelfLink .chev { font-size: 30px; line-height: 1; color: var(--mut); transition: transform .15s; }
+  .shelfLink:active .chev { transform: translateX(4px); }
+  .grid { display: grid; gap: 28px 20px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .tile { display: flex; flex-direction: column; text-align: left; border-radius: var(--r); min-height: 150px; cursor: pointer; transition: transform .12s var(--ease); }
+  .tile:active { transform: scale(.975); }
+  .tile:active .thumb { box-shadow: 0 0 0 3px var(--line2); }
+  .thumb { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r); background: linear-gradient(140deg, #2a2a31, #141417); display: flex; align-items: center; justify-content: center; font-size: 54px; font-weight: 700; color: #4a4a52; overflow: hidden; }
+  .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; animation: fadeIn .3s both; }
+  .thumb .badge { position: absolute; left: 10px; top: 10px; background: var(--acc); color: #fff; font-size: 13px; font-weight: 700; letter-spacing: .08em; padding: 4px 9px; border-radius: 7px; text-transform: uppercase; }
+  .thumb .corner { position: absolute; right: 10px; bottom: 12px; background: rgba(0,0,0,.82); color: #fff; font-size: 15px; font-weight: 600; padding: 3px 8px; border-radius: 7px; font-variant-numeric: tabular-nums; }
+  .thumb .prog { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(255,255,255,.22); }
+  .thumb .prog i { display: block; height: 100%; background: var(--acc); }
+  .tile .name { font-size: 20px; font-weight: 600; padding: 12px 4px 0; margin-bottom: 4px; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .tile .meta { font-size: 16px; color: var(--mut); padding: 0 4px 6px; line-height: 1.35; }
+  .tlink { text-decoration: underline; text-underline-offset: 3px; color: var(--ink2); padding: 6px 0; margin: -6px 0; }
   .tlink:active { color: #fff; }
-  .busy { display: flex; align-items: center; gap: 16px; padding: 14px 0; font-size: 20px; color: #d4d4d8; }
-  .busy i { width: 36px; height: 36px; border-radius: 50%; border: 4px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin .9s linear infinite; }
-  .note { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; font-size: 20px; color: #d4d4d8; line-height: 1.45; max-width: 1000px; padding: 10px 0; overflow-wrap: anywhere; }
-  .hrow { display: flex; gap: 20px; overflow-x: auto; padding-bottom: 10px; -webkit-overflow-scrolling: touch; }
+  .grid .grp { grid-column: 1 / -1; font-size: 19px; font-weight: 600; color: var(--ink2); margin: 10px 0 -12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .grid .grp:first-child { margin-top: 0; }
+  .hrow { display: flex; gap: 20px; overflow-x: auto; padding: 4px 2px 12px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .hrow::-webkit-scrollbar { display: none; }
   .hrow > * { flex: none; }
-  .chanTile .ph, .chead .ph { width: 104px; height: 104px; border-radius: 50%; background: #27272a; display: flex; align-items: center; justify-content: center; font-size: 44px; font-weight: 700; color: #71717a; }
-  .chanTile { position: relative; }
-  .chanTile .lv { position: absolute; top: 96px; background: #e11d48; color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .08em; padding: 3px 8px; border-radius: 6px; }
-  .gameTile { display: flex; flex-direction: column; width: 170px; text-align: left; color: #fff; font: inherit; }
+
+  /* ---- loading skeletons, notes (empty and error states) ---- */
+  .busy { position: relative; }
+  .busy .cap { font-size: 17px; color: var(--mut); margin-bottom: 14px; display: flex; align-items: center; gap: 12px; }
+  .busy .cap i { width: 20px; height: 20px; border-radius: 50%; border: 3px solid rgba(255,255,255,.18); border-top-color: #fff; animation: spin .9s linear infinite; }
+  .sk { border-radius: var(--r); background: linear-gradient(100deg, #17171b 30%, #25252c 50%, #17171b 70%); background-size: 260% 100%; animation: shimmer 1.5s linear infinite; }
+  .skgrid { display: grid; gap: 28px 20px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .skcard .sk.t { aspect-ratio: 16 / 9; }
+  .skcard .sk.l { height: 18px; margin: 14px 4px 0; border-radius: 9px; }
+  .skcard .sk.l.s { width: 55%; margin-top: 10px; }
+  .skrow { display: flex; gap: 26px; overflow: hidden; }
+  .skrow .sk { width: 104px; height: 104px; border-radius: 50%; flex: none; }
+  .note { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; font-size: 20px; color: var(--ink2); line-height: 1.45; max-width: 1000px; padding: 18px 22px; overflow-wrap: anywhere; background: var(--s1); border: 1px solid var(--line); border-radius: var(--r); animation: fadeIn .25s both; }
+  .note svg { color: var(--mut); width: 30px; height: 30px; }
+  .note.err svg { color: var(--acc2); }
+  .note span { flex: 1; min-width: 240px; }
+  #empty { color: var(--mut); font-size: 18px; line-height: 1.5; max-width: 760px; }
+  #empty code { background: var(--s2); padding: 2px 7px; border-radius: 6px; color: #e4e4e7; }
+
+  /* ---- services (each opens the service's own player) ---- */
+  .svcrow { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+  .svc { position: relative; height: 116px; border-radius: var(--r); display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 14px; font-size: 25px; font-weight: 800; letter-spacing: -.01em; color: var(--svc-ink, #fff); background: var(--svc-bg, var(--s2)); border: 1px solid var(--line); overflow: hidden; transition: transform .12s var(--ease), box-shadow .15s; }
+  .svc::after { content: ""; position: absolute; inset: 0; background: linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,0) 45%, rgba(0,0,0,.18)); pointer-events: none; }
+  .svc:active { transform: scale(.96); box-shadow: 0 0 0 3px var(--line2); }
+  .svc .ext { position: absolute; right: 10px; top: 10px; width: 18px; height: 18px; opacity: .7; stroke-width: 2.4; }
+  .svcnote { font-size: 16px; color: var(--mut); margin-top: 12px; }
+  #leaving { position: fixed; inset: 0; z-index: 40; background: rgba(10,10,12,.96); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; font-size: 26px; font-weight: 600; animation: fadeIn .18s both; }
+  #leaving i { width: 60px; height: 60px; border-radius: 50%; border: 6px solid rgba(255,255,255,.18); border-top-color: #fff; animation: spin .9s linear infinite; }
+
+  /* ---- channels, categories, sub-tabs ---- */
+  .chanTile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; width: 168px; background: none; border: 0; color: #fff; font: inherit; cursor: pointer; padding: 6px 0; transition: transform .12s var(--ease); }
+  .chanTile:active { transform: scale(.95); }
+  .chanTile img, .chead img { width: 104px; height: 104px; border-radius: 50%; object-fit: cover; background: var(--s3); }
+  .chanTile .ph, .chead .ph { width: 104px; height: 104px; border-radius: 50%; background: var(--s3); display: flex; align-items: center; justify-content: center; font-size: 44px; font-weight: 700; color: var(--dim); }
+  .chanTile .cn { font-size: 19px; font-weight: 600; text-align: center; line-height: 1.25; }
+  .chanTile .cs { font-size: 15px; color: var(--mut); text-align: center; }
+  .chanTile .lv { position: absolute; top: 96px; background: var(--acc); color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .08em; padding: 3px 8px; border-radius: 6px; }
+  .gameTile { display: flex; flex-direction: column; width: 170px; text-align: left; color: #fff; font: inherit; transition: transform .12s var(--ease); }
+  .gameTile:active { transform: scale(.96); }
   .gameTile .box { width: 170px; height: 227px; border-radius: 12px; overflow: hidden; background: linear-gradient(140deg, #2b2b31, #151517); display: flex; align-items: center; justify-content: center; font-size: 48px; font-weight: 700; color: #52525b; position: relative; }
   .gameTile .box img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .gameTile .gn { font-size: 18px; font-weight: 600; margin-top: 8px; line-height: 1.2; overflow-wrap: anywhere; }
-  .gameTile .gv { font-size: 15px; color: #a1a1aa; margin-top: 2px; }
-  .gameTile:active .box { outline: 3px solid #52525b; }
+  .gameTile .gv { font-size: 15px; color: var(--mut); margin-top: 2px; }
   .chead { display: flex; align-items: center; gap: 20px; margin-top: 26px; flex-wrap: wrap; }
-  .chead img { width: 104px; height: 104px; border-radius: 50%; object-fit: cover; background: #27272a; }
   .chead img.boxart { width: 90px; height: 120px; border-radius: 10px; }
-  .chead .cname { font-size: 30px; font-weight: 650; overflow-wrap: anywhere; }
-  .chead .csub { font-size: 18px; color: #a1a1aa; margin-top: 4px; }
+  .chead .cname { font-size: 30px; font-weight: 700; overflow-wrap: anywhere; }
+  .chead .csub { font-size: 18px; color: var(--mut); margin-top: 4px; }
   .subtabs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
   .chead .subtabs { margin: 0 0 0 auto; }
   .tabBody { margin-top: 24px; }
-  .tabBody .grid, .page > .grid { gap: 20px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-  .tile .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; padding-bottom: 0; margin-bottom: 4px; }
-  .acct { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 26px; font-size: 19px; color: #d4d4d8; }
-  .pill.twitch { background: #9146ff; border-color: #9146ff; color: #fff; }
+  .acct { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 26px; font-size: 19px; color: var(--ink2); }
   .chips { display: flex; flex-wrap: wrap; gap: 12px; }
+  .chip { display: inline-flex; align-items: stretch; height: 60px; border-radius: 30px; background: var(--s2); border: 1px solid var(--line); overflow: hidden; }
+  .chip .go { font-size: 18px; font-weight: 600; padding: 0 8px 0 24px; }
+  .chip .x { width: 56px; font-size: 26px; color: var(--mut); }
+  .chip button:active { background: var(--s3); }
+
+  /* ---- library tools ---- */
+  #libTools { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+  #libTools input { flex: 1; min-width: 220px; max-width: 520px; height: 60px; font: inherit; font-size: 18px; padding: 0 24px; border-radius: 30px; border: 1px solid var(--line2); background: var(--s1); color: #fff; }
+  #libTools input:focus { outline: none; border-color: var(--ink); }
+  #libTools .pill.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+  #libNone { color: var(--mut); font-size: 18px; }
+  #libFoot { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
 
   /* ---- player ---- */
-  #player { position: fixed; inset: 0; background: #000; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #player { position: fixed; inset: 0; background: #000; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; animation: fadeIn .22s both; }
   #screen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
-  #ui { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; background: linear-gradient(to bottom, rgba(0,0,0,.72), rgba(0,0,0,0) 26%, rgba(0,0,0,0) 62%, rgba(0,0,0,.82)); transition: opacity .25s; }
+  #ui { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; background: linear-gradient(to bottom, rgba(0,0,0,.78), rgba(0,0,0,0) 24%, rgba(0,0,0,0) 56%, rgba(0,0,0,.88)); transition: opacity .28s; }
   #player.hideui #ui { opacity: 0; pointer-events: none; }
   #player.hideui { cursor: none; }
-  #top { display: flex; align-items: center; gap: 16px; padding: 18px 22px; }
-  #title { font-size: 24px; font-weight: 600; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #stats { font-size: 13px; color: #a1a1aa; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-  .ctl { height: 64px; min-width: 64px; padding: 0 20px; border-radius: 16px; background: rgba(40,40,44,.82); border: 1px solid rgba(255,255,255,.16); font-size: 19px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
-  .ctl:active { background: rgba(90,90,96,.9); }
-  .ctl[disabled] { opacity: .35; pointer-events: none; }
-  .ctl svg { width: 26px; height: 26px; flex: none; }
-  #mid { display: flex; align-items: center; justify-content: center; gap: clamp(24px, 6vw, 80px); }
-  #mid .ctl { height: 104px; min-width: 124px; border-radius: 28px; font-size: 27px; }
-  #playBtn.ctl { min-width: 148px; height: 124px; background: rgba(225,29,72,.92); border-color: transparent; }
-  #playBtn svg { width: 56px; height: 56px; }
-  #bottom { display: flex; align-items: center; gap: 18px; padding: 10px 22px 22px; }
-  .time { font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 86px; }
-  #durText { text-align: right; color: #d4d4d8; }
-  #scrub { position: relative; flex: 1; height: 64px; cursor: pointer; }
-  #scrub .rail { position: absolute; left: 0; right: 0; top: 27px; height: 10px; border-radius: 5px; background: rgba(255,255,255,.25); overflow: hidden; }
-  #scrubFill { height: 100%; width: 0; background: #e11d48; }
-  #scrubKnob { position: absolute; top: 16px; left: 0; width: 32px; height: 32px; margin-left: -16px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.6); }
-  #scrub.off { visibility: hidden; pointer-events: none; }
+  .ctl { height: 72px; min-width: 72px; padding: 0 22px; border-radius: 36px; background: rgba(38,38,44,.72); border: 1px solid rgba(255,255,255,.14); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); font-size: 19px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 10px; white-space: nowrap; transition: background .15s, transform .1s; }
+  .ctl.round { padding: 0; width: 72px; }
+  .ctl:active { background: rgba(96,96,104,.9); transform: scale(.94); }
+  .ctl[disabled] { opacity: .32; pointer-events: none; }
+  .ctl svg.ic { width: 30px; height: 30px; }
+  #top { display: flex; align-items: center; gap: 14px; padding: 20px 24px; }
+  #titles { margin-right: auto; min-width: 0; padding-left: 6px; }
+  #title { font-size: 25px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 6px rgba(0,0,0,.7); }
+  #subtitle { font-size: 16px; color: var(--ink2); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #stats { position: absolute; left: 24px; top: 112px; max-width: calc(100% - 48px); font-size: 14px; color: var(--ink2); font-variant-numeric: tabular-nums; background: rgba(0,0,0,.62); padding: 8px 12px; border-radius: 10px; pointer-events: none; white-space: normal; }
+  #mid { display: flex; align-items: center; justify-content: center; gap: clamp(28px, 7vw, 96px); }
+  #mid .ctl { width: 104px; height: 104px; border-radius: 52px; padding: 0; }
+  #mid .ctl svg.ic { width: 46px; height: 46px; stroke-width: 1.9; }
+  #playBtn.ctl { width: 132px; height: 132px; border-radius: 66px; background: rgba(225,29,72,.94); border-color: transparent; box-shadow: 0 10px 34px rgba(225,29,72,.38); }
+  #playBtn.ctl:active { background: #be123c; }
+  #playBtn svg { width: 60px; height: 60px; }
+  #bottom { padding: 0 24px 22px; }
+  #scrubRow { display: flex; align-items: center; gap: 18px; }
+  .time { font-size: 21px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 92px; text-shadow: 0 1px 4px rgba(0,0,0,.7); }
+  #durText { text-align: right; color: var(--ink2); min-height: 64px; min-width: 104px; padding-left: 12px; display: flex; align-items: center; justify-content: flex-end; }
   #durText.live { color: #fff; }
-  #durText.live::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: #e11d48; margin-right: 8px; }
-  #busyText { position: absolute; left: 0; right: 0; top: calc(50% + 58px); text-align: center; font-size: 20px; color: #d4d4d8; pointer-events: none; text-shadow: 0 1px 4px #000; }
-  #spinner { position: absolute; left: 50%; top: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%; border: 7px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin .9s linear infinite; pointer-events: none; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  #msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: rgba(0,0,0,.78); padding: 30px; text-align: center; }
-  #msgText { font-size: 26px; font-weight: 600; max-width: 900px; overflow-wrap: anywhere; }
+  #durText.live::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--acc); margin-right: 8px; box-shadow: 0 0 0 4px rgba(225,29,72,.25); }
+  #scrub, #vol { position: relative; height: 72px; cursor: pointer; touch-action: none; }
+  #scrub { flex: 1; }
+  #scrub .rail, #vol .rail { position: absolute; left: 0; right: 0; top: 31px; height: 10px; border-radius: 5px; background: rgba(255,255,255,.22); overflow: hidden; transition: top .12s, height .12s; }
+  #scrub.drag .rail { top: 28px; height: 16px; border-radius: 8px; }
+  #scrubBuf { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(255,255,255,.38); }
+  #scrubFill, #volFill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--acc); }
+  #volFill { background: #fff; }
+  #scrubKnob, #volKnob { position: absolute; top: 20px; left: 0; width: 32px; height: 32px; margin-left: -16px; border-radius: 50%; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.6); transition: transform .12s; }
+  #scrub.drag #scrubKnob { transform: scale(1.3); }
+  #volKnob { top: 23px; width: 26px; height: 26px; margin-left: -13px; }
+  #scrubTip { position: absolute; bottom: 66px; left: 0; transform: translateX(-50%); background: rgba(20,20,24,.95); border: 1px solid var(--line2); padding: 8px 14px; border-radius: 12px; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; }
+  #scrub.off { visibility: hidden; pointer-events: none; }
+  #ctlRow { display: flex; align-items: center; gap: 12px; margin-top: 2px; }
+  #vol { width: clamp(120px, 16vw, 240px); margin: 0 10px 0 4px; }
+  #ctlRow .gap { flex: 1; }
+  #qBtn .rung { color: var(--ink2); font-weight: 500; }
+  #qMenu { position: absolute; right: 24px; bottom: 178px; width: min(460px, calc(100% - 48px)); background: rgba(22,22,26,.97); border: 1px solid var(--line2); border-radius: 22px; padding: 10px; box-shadow: 0 18px 50px rgba(0,0,0,.6); animation: popIn .18s var(--ease) both; z-index: 3; }
+  #qMenu .qh { font-size: 14px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--mut); padding: 10px 16px 8px; }
+  .qopt { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 8px 16px; border-radius: 14px; text-align: left; font-size: 21px; font-weight: 600; }
+  .qopt:active { background: var(--s3); }
+  .qopt .sub { display: block; font-size: 15px; font-weight: 400; color: var(--mut); margin-top: 2px; }
+  .qopt svg.ic { visibility: hidden; color: var(--acc2); }
+  .qopt.on svg.ic { visibility: visible; }
+  .qopt .now { margin-left: auto; white-space: nowrap; flex: none; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #09090b; background: var(--ink); padding: 3px 8px; border-radius: 6px; }
+  #busyText { position: absolute; left: 0; right: 0; top: calc(50% + 62px); text-align: center; font-size: 20px; color: var(--ink2); pointer-events: none; text-shadow: 0 1px 4px #000; }
+  #spinner { position: absolute; left: 50%; top: 50%; width: 84px; height: 84px; margin: -42px 0 0 -42px; border-radius: 50%; border: 7px solid rgba(255,255,255,.18); border-top-color: #fff; animation: spin .9s linear infinite; pointer-events: none; }
+  #player.loading #mid { visibility: hidden; }
+  #msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: rgba(0,0,0,.82); padding: 30px; text-align: center; animation: fadeIn .2s both; z-index: 4; }
+  #msgIcon { width: 84px; height: 84px; border-radius: 50%; background: var(--s2); border: 1px solid var(--line2); display: flex; align-items: center; justify-content: center; }
+  #msgIcon svg.ic { width: 40px; height: 40px; color: var(--acc2); }
+  #msgIcon.ok svg.ic { color: #fff; }
+  #msgText { font-size: 26px; font-weight: 600; max-width: 900px; line-height: 1.35; overflow-wrap: anywhere; }
   #msgBtns { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
+  #msgBtns .pill { height: 72px; font-size: 21px; padding: 0 34px; border-radius: 36px; }
+  @media (max-width: 900px) {
+    #navTitle .nm { display: none; }
+    #mid .ctl { width: 84px; height: 84px; } #playBtn.ctl { width: 104px; height: 104px; }
+    #vol { display: none; } .ctl .lbl { display: none; } .ctl { padding: 0 18px; }
+    .grid, .skgrid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .page, #player, #msg, #qMenu, .note, .thumb img, #leaving { animation: none; }
+    .sk { animation: none; }
+    .tile, .pill, .ctl, .svc, .chanTile, .gameTile { transition: none; }
+  }
 </style>
 </head>
 <body>
@@ -189,20 +232,21 @@
 <div id="library">
   <div id="bar">
     <div id="barTop">
-      <button class="pill hidden" id="navBack" type="button" aria-label="Back"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>Back</button>
-      <h1 id="navTitle" role="button" tabindex="0">Aaron's Cybertruck Stream</h1>
+      <button class="pill hidden" id="navBack" type="button" aria-label="Back"><i data-ic="back"></i>Back</button>
+      <h1 id="navTitle" role="button" tabindex="0"><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 8 5.2z"/></svg></span><span class="nm">Aaron's Cybertruck Stream</span></h1>
       <form id="ytForm" autocomplete="off">
-        <input id="ytInput" type="text" enterkeyhint="search" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search YouTube and Twitch" aria-label="Search YouTube and Twitch">
+        <div class="field"><i data-ic="search"></i>
+          <input id="ytInput" type="text" enterkeyhint="search" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search YouTube and Twitch, or paste a link" aria-label="Search YouTube and Twitch"></div>
         <button class="pill accent" type="submit">Search</button>
       </form>
     </div>
     <div id="navTabs">
-      <button class="pill" type="button" data-tab="home">Home</button>
-      <button class="pill" type="button" data-tab="yt">YouTube</button>
-      <button class="pill" type="button" data-tab="twitch">Twitch</button>
-      <button class="pill" type="button" data-tab="library">Library</button>
+      <button class="pill" type="button" data-tab="home"><i data-ic="home"></i>Home</button>
+      <button class="pill" type="button" data-tab="yt"><i data-ic="yt"></i>YouTube</button>
+      <button class="pill" type="button" data-tab="twitch"><i data-ic="live"></i>Twitch</button>
+      <button class="pill" type="button" data-tab="library"><i data-ic="library"></i>Library</button>
       <span id="libStatus"></span>
-      <button class="pill" id="libRefresh" type="button">Refresh</button>
+      <button class="pill icon" id="libRefresh" type="button" aria-label="Refresh"><i data-ic="refresh"></i></button>
     </div>
     <div id="crumbs" class="hidden"></div>
   </div>
@@ -224,6 +268,7 @@
     <div id="libFoot"><button class="pill" id="testBtn" type="button">Test pattern</button></div>
   </div>
 </div>
+<div id="leaving" class="hidden"><i></i><div id="leavingText"></div></div>
 
 <div id="player" class="hidden">
   <canvas id="screen" width="1280" height="720"></canvas>
@@ -231,26 +276,34 @@
   <div id="busyText" class="hidden"></div>
   <div id="ui">
     <div id="top">
-      <button class="ctl" id="backBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg><span id="backLabel">Back</span></button>
-      <div id="title"></div>
-      <div id="stats"></div>
-      <button class="ctl" id="qBtn">Auto</button>
-      <button class="ctl hidden" id="qualBtn" aria-label="Picture quality"></button>
-      <button class="ctl" id="restartBtn">Start over</button>
-
+      <button class="ctl" id="backBtn" aria-label="Back"><i data-ic="back"></i><span id="backLabel" class="lbl">Back</span></button>
+      <div id="titles"><div id="title"></div><div id="subtitle"></div></div>
+      <button class="ctl round" id="statsBtn" aria-label="Playback details"><i data-ic="info"></i></button>
+      <button class="ctl" id="homeBtn" aria-label="Home"><i data-ic="home"></i><span class="lbl">Home</span></button>
     </div>
+    <div id="stats" class="hidden"></div>
     <div id="mid">
-      <button class="ctl" id="rewBtn" aria-label="Back 30 seconds">−30</button>
+      <button class="ctl" id="rewBtn" aria-label="Back 30 seconds"><i data-ic="rew"></i></button>
       <button class="ctl" id="playBtn" aria-label="Play or pause"></button>
-      <button class="ctl" id="fwdBtn" aria-label="Forward 30 seconds">+30</button>
+      <button class="ctl" id="fwdBtn" aria-label="Forward 30 seconds"><i data-ic="fwd"></i></button>
     </div>
     <div id="bottom">
-      <div class="time" id="posText">0:00</div>
-      <div id="scrub"><div class="rail"><div id="scrubFill"></div></div><div id="scrubKnob"></div></div>
-      <div class="time" id="durText"></div>
+      <div id="scrubRow">
+        <div class="time" id="posText">0:00</div>
+        <div id="scrub" role="slider" aria-label="Seek"><div class="rail"><div id="scrubBuf"></div><div id="scrubFill"></div></div><div id="scrubKnob"></div><div id="scrubTip" class="hidden"></div></div>
+        <button class="time" id="durText" type="button" aria-label="Time left or total length"></button>
+      </div>
+      <div id="ctlRow">
+        <button class="ctl round" id="volBtn" aria-label="Mute"></button>
+        <div id="vol" role="slider" aria-label="Volume"><div class="rail"><div id="volFill"></div></div><div id="volKnob"></div></div>
+        <div class="gap"></div>
+        <button class="ctl" id="restartBtn" aria-label="Start over"><i data-ic="restart"></i><span class="lbl">Start over</span></button>
+        <button class="ctl" id="qBtn" aria-label="Picture quality" aria-haspopup="true"></button>
+      </div>
     </div>
   </div>
-  <div id="msg" class="hidden"><div id="msgText"></div><div id="msgBtns"></div></div>
+  <div id="qMenu" class="hidden" role="menu"></div>
+  <div id="msg" class="hidden"><div id="msgIcon"></div><div id="msgText"></div><div id="msgBtns"></div></div>
 </div>
 
 <script>
@@ -265,11 +318,12 @@
   var FORCE = params.get("mode") || "";               // ?mode=jpeg forces the fallback
   var CID = Math.random().toString(36).slice(2, 10);
   var RATE = 22050, BPS = RATE * 2;
-  var MAX_LEAD = 1.2;        // never schedule audio further ahead than this
+  var MAX_LEAD = 2.5;        // live audio scheduled further ahead than this is dropped. Generous on purpose:
+                             // after a network hiccup the backlog plays out (a little later) instead of being cut
   var REANCHOR = 0.25;       // after an underrun, restart audio this far ahead (grows when underruns repeat)
   // Buffer-ahead playback (files and VOD links; the server says "buffered" in its status)
   var BUF_TARGET = 20;       // seconds of fetched media to hold ahead of the clock
-  var BUF_START = 1.5;       // (re)start playing once this much is in hand
+  var BUF_START = 1.5;       // (re)start playing once this much is in hand (grows after a stall, see buf.need)
   var BUF_SCHED = 2.0;       // audio handed to the AudioContext this far ahead
   var NOBUF = params.get("buf") === "0";               // ?buf=0 keeps the real-time path
   var MAX_DECODED = 8;       // decoded VideoFrames held at once (decoders have small pools)
@@ -282,6 +336,31 @@
   } catch (e) { AV_SHIFT = (parseFloat(params.get("av")) || 0) / 1000; }
 
   function $(id) { return document.getElementById(id); }
+  // One icon set for every button, in the page and in the player.
+  var IC = {
+    back: '<path d="M15 5l-7 7 7 7"/>',
+    home: '<path d="M3.5 11.5 12 4l8.5 7.5"/><path d="M6 10v9.5h12V10"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+    refresh: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/>',
+    yt: '<rect x="2.5" y="5.5" width="19" height="13" rx="4"/><path class="f" d="M10 9v6l5.2-3z"/>',
+    live: '<circle class="f" cx="12" cy="12" r="2.4"/><path d="M7.6 16.4a6.2 6.2 0 0 1 0-8.8M16.4 7.6a6.2 6.2 0 0 1 0 8.8M4.8 19.2a10.2 10.2 0 0 1 0-14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4"/>',
+    library: '<path d="M5 4.5v15M10 4.5v15M14.5 5.5l4.5 13.5"/>',
+    play: '<path class="f" d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/>',
+    pause: '<rect class="f" x="5" y="4" width="5" height="16" rx="1.2"/><rect class="f" x="14" y="4" width="5" height="16" rx="1.2"/>',
+    rew: '<path d="M10.5 2.5 6.5 6l4 3.5"/><path d="M7 6h5.5a7.5 7.5 0 1 1-7.5 7.5"/><text x="12.700" y="16.200" text-anchor="middle">30</text>',
+    fwd: '<path d="M13.5 2.5l4 3.5-4 3.5"/><path d="M17 6h-5.5a7.5 7.5 0 1 0 7.5 7.5"/><text x="11.300" y="16.200" text-anchor="middle">30</text>',
+    restart: '<path d="M6 5v14"/><path class="f" d="M19.5 5.800v12.400a.8.8 0 0 1-1.200.7L8.5 12.700a.8.8 0 0 1 0-1.400l9.800-6.200a.8.8 0 0 1 1.200.7z"/>',
+    vol: '<path class="f" d="M3.5 9.5v5h3.700l4.800 4.200V5.300L7.200 9.5z"/><path d="M15.5 9a4.200 4.200 0 0 1 0 6M18.300 6.300a8 8 0 0 1 0 11.400"/>',
+    vol1: '<path class="f" d="M3.5 9.5v5h3.700l4.800 4.200V5.300L7.200 9.5z"/><path d="M15.5 9a4.200 4.200 0 0 1 0 6"/>',
+    mute: '<path class="f" d="M3.5 9.5v5h3.700l4.800 4.200V5.300L7.200 9.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
+    quality: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
+    info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.600v.3"/>',
+    alert: '<path d="M12 4.5 2.800 19.5h18.400z"/><path d="M12 10v4.5M12 17v.3"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    ext: '<path d="M9 5H5v14h14v-4M13 5h6v6M19 5l-8 8"/>'
+  };
+  function icon(name) { return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + IC[name] + "</svg>"; }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-ic]"), function (el) { el.outerHTML = icon(el.getAttribute("data-ic")); });
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function rawUrl(path, q) {
     var u = new URLSearchParams();
@@ -329,48 +408,116 @@
   var baseMode = "jpeg", mode = "none";
   var fps = 24;
   var cur = { src: null, title: "", sid: -1, offset: 0, duration: null, seekable: false, loop: false, live: false, quality: "720" };
-  // Quality: "auto" picks a start rung from the last session's measured
-  // path speed (segMbps, an EWMA of real segment download speeds from
-  // runH264) and never steps up mid-play; a pinned rung stays put.
+  // Quality. One control, two mechanisms:
+  //  - renditions (the server encodes 480/720/1080 side by side): changing rung is
+  //    only fetching the next segments from another one, with no gap. Auto steps
+  //    down AND up on these.
+  //  - no renditions (JPEG fallback, older server): a change restarts the session,
+  //    so Auto only ever steps down, and a pinned rung is applied by a restart.
+  // Auto decides from segMbps: the measured speed of segment downloads, timed from
+  // the first body byte (see readBody), plus stalls and skips, which always win.
   var QORDER = ["480", "720", "1080"];
   var QMBPS = { "480": 1.8, "720": 4, "1080": 8 };
   var qMode = "auto";
   try { qMode = localStorage.getItem("bb_qmode") || "auto"; } catch (e) {}
   if (["auto", "480", "720", "1080"].indexOf(qMode) < 0) qMode = "auto";
-  var qAuto = { lastSwitch: 0, goodSince: 0, downAt: 0, lastJumps: 0, slowTicks: 0 };
-  var segMbps = 0;
-  function qLabel() { return qMode === "auto" ? "Auto " + cur.quality + "p" : qMode + "p"; }
-  function qSwitch(target) {
+  var qAuto = { lastSwitch: 0, downAt: 0, lastJumps: 0, lastStalls: 0, slowTicks: 0, fastTicks: 0, ups: 0, downs: 0 };
+  window.__bbAuto = qAuto;
+  var segMbps = 0, mbpsN = 0;
+  function meter(bytes, ms, floor) {     // one download: floor = the time was too short to measure, so this is a lower bound
+    if (bytes < 16000 || ms <= 0) return;
+    var inst = Math.min(60, bytes * 8 / ms / 1000);
+    if (floor && inst < segMbps) return;               // a lower bound never pulls the estimate down
+    // quick to believe bad news, slow to believe good: a path that has just
+    // slowed must be acted on before the buffer runs out
+    var k = inst < segMbps ? 0.7 : 0.35;
+    segMbps = segMbps ? segMbps * (1 - k) + inst * k : inst;
+    mbpsN++;
+  }
+  window.__bbMeter = function () { return { mbps: segMbps, n: mbpsN }; };
+  // Read a response body. The clock starts when the headers are in, which is when
+  // the body starts: /seg may have waited on the server before that (long-poll),
+  // and that wait says nothing about the path. Where the body can be read in
+  // pieces, the first piece (already in the browser's hands) is left out too.
+  async function readBody(resp) {
+    var t0 = performance.now(), u8;
+    if (!resp.body || !resp.body.getReader) {
+      u8 = new Uint8Array(await resp.arrayBuffer());
+      var d = performance.now() - t0;
+      if (d >= 40) meter(u8.length, d); else meter(u8.length, 40, true);
+      return u8;
+    }
+    var rd = resp.body.getReader(), parts = [], n = 0, first = 0, tFirst = 0, tLast = 0, early = false;
+    for (;;) {
+      var r = await rd.read();
+      if (r.done) break;
+      tLast = performance.now();
+      if (!parts.length) { tFirst = tLast; first = r.value.length; }
+      parts.push(r.value); n += r.value.length;
+      // a download that is dragging is reported while it drags, not only when it ends
+      if (!early && tLast - tFirst >= 1500 && n - first >= 16000) { early = true; meter(n - first, tLast - tFirst); }
+    }
+    u8 = new Uint8Array(n);
+    for (var i = 0, o = 0; i < parts.length; i++) { u8.set(parts[i], o); o += parts[i].length; }
+    if (tLast - tFirst >= 40 && n - first >= 16000) meter(n - first, tLast - tFirst);
+    else if (tLast - t0 >= 40) meter(n, tLast - t0);   // one late piece: headers-to-end is the time the body took
+    else meter(n, 40, true);                            // too quick to time: a lower bound
+    return u8;
+  }
+  function hasRends() { return rend.list.length >= 2; }
+  function shownRung() { return hasRends() ? String(rend.shown) : cur.quality; }
+  function qSwitch(target) {             // no renditions: restart the session on another rung
     if (!ui.playing) return;
-    qAuto.lastSwitch = performance.now(); qAuto.goodSince = 0; qAuto.slowTicks = 0;
+    qAuto.lastSwitch = performance.now(); qAuto.slowTicks = qAuto.fastTicks = 0;
     playAt(cur.src, cur.live ? null : currentPos(), target);
   }
   function qStepDown(idx) {
-    // With renditions encoded side by side, a step down is a fetch change,
-    // not a session restart: seamless. Without them, fall back to a restart.
-    if (rend.list.length >= 2) {
+    qAuto.lastSwitch = qAuto.downAt = performance.now(); qAuto.slowTicks = qAuto.fastTicks = 0; qAuto.downs++;
+    if (hasRends()) {
       var lower = rend.list.filter(function (h) { return h < rend.shown; });
       if (lower.length && setRendition(lower[lower.length - 1])) return;
+      return;
     }
     qSwitch(QORDER[idx - 1]);
   }
-  function qAutoTick() {
+  function qAutoTick() {                 // 4 times a second
     if (qMode !== "auto" || !ui.playing || ui.busy) return;
-    var curH = rend.list.length >= 2 ? String(rend.shown) : cur.quality;
-    var now = performance.now(), idx = QORDER.indexOf(curH);
+    var curH = shownRung(), now = performance.now(), idx = QORDER.indexOf(curH);
     if (idx < 0) return;
-    if (liveJumps !== qAuto.lastJumps) {           // the stream had to skip: trouble
-      qAuto.lastJumps = liveJumps; qAuto.goodSince = 0; qAuto.slowTicks = 0;
-      if (idx > 0 && now - qAuto.lastSwitch > 8000) { qAuto.downAt = now; qStepDown(idx); }
+    var canDown = hasRends() ? rend.list.some(function (h) { return h < rend.shown; }) : idx > 0;
+    var trouble = liveJumps !== qAuto.lastJumps || buf.stalls !== qAuto.lastStalls;
+    if (trouble) {                       // the stream skipped or ran dry: that beats any measurement
+      qAuto.lastJumps = liveJumps; qAuto.lastStalls = buf.stalls; qAuto.fastTicks = 0;
+      if (canDown && now - qAuto.lastSwitch > 6000) qStepDown(idx); else qAuto.downAt = now;
       return;
     }
-    // measured path slower than this rung needs: step down before it starves
-    if (segMbps > 0 && segMbps < QMBPS[curH] * 1.05) {
-      if (++qAuto.slowTicks >= 4 && idx > 0 && now - qAuto.lastSwitch > 8000) { qAuto.downAt = now; qStepDown(idx); return; }
-    } else qAuto.slowTicks = 0;
-    // no step-ups here by design (see autoStartQuality): remember the path
-    // speed so the NEXT video starts on the right rung instead
     if (segMbps > 0 && tickN % 20 === 0) { try { localStorage.setItem("bb_lastmbps", segMbps.toFixed(2)); } catch (e) {} }
+    if (!(segMbps > 0)) return;
+    // the path is slower than this rung needs: step down before it starves. A
+    // buffered title with plenty in hand is left alone; its buffer is the cushion.
+    var cushion = buf.on && bufAhead() > 12;
+    if (segMbps < QMBPS[curH] * 1.05 && !cushion) {
+      qAuto.fastTicks = 0;
+      if (++qAuto.slowTicks >= 4 && canDown && now - qAuto.lastSwitch > 8000) qStepDown(idx);
+      return;
+    }
+    qAuto.slowTicks = 0;
+    // step up: only between renditions (no gap), only after the path has shown
+    // clear room for the next rung for ten seconds, and not soon after trouble
+    if (!hasRends()) return;
+    var higher = rend.list.filter(function (h) { return h > rend.shown; })[0];
+    if (!higher) return;
+    var room = segMbps >= QMBPS[String(higher)] * 1.6 && mbpsN >= 4 && (!buf.on || bufAhead() > 8);
+    qAuto.fastTicks = room ? qAuto.fastTicks + 1 : 0;
+    if (qAuto.fastTicks >= 40 && now - qAuto.lastSwitch > 15000 && now - qAuto.downAt > 60000) {
+      qAuto.lastSwitch = now; qAuto.fastTicks = 0; qAuto.ups++;
+      setRendition(higher, true);
+    }
+  }
+  function autoStartRung() {             // from the speed the last session measured on this path
+    var last = 0;
+    try { last = parseFloat(localStorage.getItem("bb_lastmbps")) || 0; } catch (e) {}
+    return last >= QMBPS["1080"] * 1.6 ? 1080 : last >= QMBPS["720"] * 1.5 ? 720 : last > 0 ? 480 : 720;
   }
   var ui = { view: "library", origin: "library", playing: false, busy: false, pausedPos: 0, seekTarget: null, dragging: false };
   var streamEnded = false, endedAt = 0;
@@ -387,15 +534,39 @@
   var audioDead = false, audioDeadline = 0, perfAnchor = null, jpegAnchor = null;
   // buffer-ahead state: aq = fetched PCM not yet scheduled, {t: media seconds, pcm: Uint8Array}
   var buf = { on: false, blocked: false, aq: [], firstT: 0, fetchedEnd: 0, audioEnd: 0,
-              started: false, waiting: false, done: false, stalls: 0,
+              started: false, waiting: false, done: false, stalls: 0, need: BUF_START, stallAt: 0,
               next: 0, vfill: 0, sw: 0 };  // fetch cursor; video-only refill cursor after a rendition change
   window.__bbBuf = buf;        // read by tests and handy in the console
   // renditions: the heights this session encodes side by side, and the one being fetched
   var NORENDS = params.get("rends") === "0";
-  var rend = { cur: 720, list: [720], switches: 0, gap: 0, lastPaint: 0 };
-  try { rend.cur = parseInt(localStorage.getItem("bb_rend"), 10) || 720; } catch (e) {}
+  var rend = { cur: 720, shown: 720, list: [720], switches: 0, gap: 0, lastPaint: 0 };
   window.__bbRend = rend;
 
+  // Sound path: sources -> sessGain (one per session, faded in and out so a pause,
+  // seek or stop never clicks) -> master (the volume control) -> speakers.
+  var master = null, vol = { v: 1, muted: false };
+  try { var sv = parseFloat(localStorage.getItem("bb_vol")); if (sv >= 0 && sv <= 1) vol.v = sv; } catch (e) {}
+  function volGain() { return vol.muted ? 0 : vol.v * vol.v; }       // squared: even steps sound even
+  function setVolume(v, muted) {
+    if (v !== null) { vol.v = Math.max(0, Math.min(1, v)); if (vol.v > 0 && muted === undefined) vol.muted = false; }
+    if (muted !== undefined) vol.muted = muted;
+    try { localStorage.setItem("bb_vol", vol.v.toFixed(2)); } catch (e) {}
+    if (master && audioCtx) { try { master.gain.setTargetAtTime(volGain(), audioCtx.currentTime, 0.03); } catch (e) { master.gain.value = volGain(); } }
+    drawVol();
+  }
+  window.__bbVol = function () { return { v: vol.v, muted: vol.muted, gain: master ? master.gain.value : null }; };
+  function newSessGain() {
+    dropSessGain();
+    sessGain = audioCtx.createGain();
+    try { sessGain.gain.setValueAtTime(0, audioCtx.currentTime); sessGain.gain.linearRampToValueAtTime(1, audioCtx.currentTime + 0.06); } catch (e) { sessGain.gain.value = 1; }
+    sessGain.connect(master || audioCtx.destination);
+  }
+  function dropSessGain() {              // fade what is still sounding, then let it go
+    var g = sessGain; sessGain = null;
+    if (!g) return;
+    try { g.gain.cancelScheduledValues(audioCtx.currentTime); g.gain.setTargetAtTime(0, audioCtx.currentTime, 0.012); } catch (e) {}
+    setTimeout(function () { try { g.disconnect(); } catch (e) {} }, 120);
+  }
   function ensureAudio() {              // call from a tap, so the context may start
     try {
       if (!audioCtx) {
@@ -404,6 +575,7 @@
         // Run the context at the stream's own rate: resampling every small
         // chunk from 22050 Hz to the browser default was the top crackle suspect.
         try { audioCtx = new AC({ sampleRate: RATE }); } catch (e) { audioCtx = new AC(); }
+        master = audioCtx.createGain(); master.gain.value = volGain(); master.connect(audioCtx.destination);
       }
       if (audioCtx.state === "suspended") audioCtx.resume();
       return true;
@@ -535,8 +707,7 @@
     anchors = []; nextTime = 0; schedulePcm.gap = false;
     pcmHold = []; pcmHoldLen = 0; reAnchorNow = REANCHOR;
     if (!ensureAudio()) { audioDead = true; return; }
-    if (sessGain) { try { sessGain.disconnect(); } catch (e) {} }
-    sessGain = audioCtx.createGain(); sessGain.connect(audioCtx.destination);
+    newSessGain();
     while (my === gen && mine === agen && !streamEnded) {
       try {
         if (audioMode === "stream") await audioStream(my, mine); else await audioPoll(my, mine);
@@ -772,15 +943,10 @@
       if (resp.status === 200) {
         var start = parseFloat(resp.headers.get("X-Seg-Start"));
         if (isNaN(start)) start = next;
-        var buf, fetchT0 = performance.now();
-        try { buf = new Uint8Array(await resp.arrayBuffer()); } catch (e) { if (my !== gen) return; await sleep(300); continue; }
+        var body;
+        try { body = await readBody(resp); } catch (e) { if (my !== gen) return; await sleep(300); continue; }
         if (my !== gen || mode !== "h264") return;
-        var fetchSecs = (performance.now() - fetchT0) / 1000;
-        if (fetchSecs > 0.05 && buf.length > 10000) {           // measured path speed, for the Auto ladder
-          var inst = buf.length * 8 / fetchSecs / 1e6;
-          segMbps = segMbps ? segMbps * 0.6 + inst * 0.4 : inst;
-        }
-        feedSegment(buf, start, my);
+        feedSegment(body, start, my);
         next++;
       } else {
         if (state === "ended" && next > latest) { streamEnded = true; endedAt = performance.now(); return; }
@@ -797,20 +963,16 @@
   // is just fetching the next segments from another rendition: the session,
   // the audio and the clock carry on. setRendition() is the one entry point
   // (window.bbSetRendition for a quality ladder living elsewhere).
-  function drawQual() {
-    $("qualBtn").textContent = rend.shown + "p";
-    $("qualBtn").classList.toggle("hidden", rend.list.length < 2);
-    $("qBtn").classList.toggle("hidden", rend.list.length >= 2);   // one quality control at a time
-  }
-  function setRendition(h) {
+  function setRendition(h, soft) {
     if (rend.list.indexOf(h) < 0 || h === rend.shown) return false;
     rend.cur = rend.shown = h;
-    try { localStorage.setItem("bb_rend", String(h)); } catch (e) {}
-    drawQual();
-    if (buf.on) bufSwitch();             // live path: the next segment fetched is already the new one
+    // soft (Auto stepping up): what is already fetched plays out as it is and only
+    // new segments come in the new rendition. Otherwise the fetched part is swapped too.
+    if (buf.on && !soft) bufSwitch();    // live path: the next segment fetched is already the new one
+    render();
     return true;
   }
-  window.bbSetRendition = setRendition;
+  window.bbSetRendition = function (h) { return setRendition(h); };
   function bufSwitch() {
     // What is already fetched is in the old rendition. Keep the next two
     // segments (they are about to play), drop the encoded pictures after
@@ -821,11 +983,6 @@
     buf.vfill = cut;
     buf.sw++;                            // a fetch in flight is thrown away and repeated
   }
-  $("qualBtn").addEventListener("click", function (e) {
-    e.stopPropagation();
-    setRendition(rend.list[(rend.list.indexOf(rend.shown) + 1) % rend.list.length]);
-    pokeUi();
-  });
 
   // ------------------------------------------------------------ buffer-ahead playback
   // For sources with a known length the server encodes ahead of the viewer and
@@ -841,16 +998,20 @@
   function bufAudioInit() {
     agen++; anchors = []; nextTime = 0;
     if (!ensureAudio()) { audioDead = true; return; }
-    if (sessGain) { try { sessGain.disconnect(); } catch (e) {} }
-    sessGain = audioCtx.createGain(); sessGain.connect(audioCtx.destination);
+    newSessGain();
   }
   function pumpBufAudio() {              // from the draw loop and the 4 Hz tick
     if (!buf.on || !audioCtx || !sessGain || audioDead) return;
     var now = audioCtx.currentTime;
     if (nextTime < now + 0.02) {         // nothing scheduled: first start, or the buffer ran dry
       var have = buf.aq.length ? buf.fetchedEnd - buf.aq[0].t : 0;
-      if (!buf.aq.length || (have < BUF_START && !buf.done)) {
-        if (buf.started && !buf.waiting && !buf.done) { buf.waiting = true; buf.stalls++; }
+      // A title that already ran dry once restarts with more in hand each time
+      // (1.5 s, 3 s, 6 s): one longer wait instead of a string of short stutters.
+      if (!buf.aq.length || (have < buf.need && !buf.done)) {
+        if (buf.started && !buf.waiting && !buf.done) {
+          buf.waiting = true; buf.stalls++; buf.stallAt = performance.now();
+          buf.need = Math.min(6, buf.stalls > 1 ? buf.need * 2 : BUF_START * 2);
+        }
         return;                          // wait for a little in hand before (re)starting
       }
       buf.waiting = false;
@@ -898,7 +1059,7 @@
         continue;
       }
       var body;
-      try { body = new Uint8Array(await resp.arrayBuffer()); } catch (e) { if (my !== gen) return; await sleep(300); continue; }
+      try { body = await readBody(resp); } catch (e) { if (my !== gen) return; await sleep(300); continue; }
       if (my !== gen) return;
       if (sw !== buf.sw) continue;
       var start = parseFloat(resp.headers.get("X-Seg-Start"));
@@ -975,12 +1136,12 @@
     cur.src = s.source; cur.title = s.title || ""; cur.seekable = !!s.seekable; cur.loop = !!s.loop; cur.live = !!s.live;
     if (s.quality) cur.quality = s.quality;
     if (s.fps) fps = s.fps;
-    rend.list = (s.rends && s.rends.length) ? s.rends : [720];
-    if (rend.list.indexOf(rend.cur) < 0) {             // nearest one this session has, not above the wish
-      var below = rend.list.filter(function (h) { return h <= rend.cur; });
-      rend.shown = below.length ? below[below.length - 1] : rend.list[0];
-    } else rend.shown = rend.cur;
-    drawQual();
+    rend.list = (s.rends && s.rends.length) ? s.rends.slice().sort(function (a, b) { return a - b; }) : [720];
+    // where to start: the pinned rung, or for Auto the rung the last measured speed carries
+    var wish = qMode === "auto" ? (s.session === rend.sid ? rend.shown : autoStartRung()) : parseInt(qMode, 10);
+    rend.sid = s.session;
+    var below = rend.list.filter(function (h) { return h <= wish; });
+    rend.cur = rend.shown = below.length ? below[below.length - 1] : rend.list[0];   // nearest one this session has, not above the wish
     $("title").textContent = cur.title;
   }
   function stopLoops() {                 // after this no old loop, callback or frame survives
@@ -988,11 +1149,11 @@
     gen++; agen++;
     if (net) { try { net.abort(); } catch (e) {} net = null; }
     if (audioAbort) { try { audioAbort.abort(); } catch (e) {} audioAbort = null; }
-    if (sessGain) { try { sessGain.disconnect(); } catch (e) {} sessGain = null; }
+    dropSessGain();
     if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
     closeDecoder(); dropFrames();
     anchors = []; perfAnchor = null; jpegAnchor = null; nextTime = 0;
-    buf.aq = []; buf.started = buf.waiting = buf.done = false; buf.fetchedEnd = buf.audioEnd = buf.firstT = 0;
+    buf.aq = []; buf.started = buf.waiting = buf.done = false; buf.fetchedEnd = buf.audioEnd = buf.firstT = 0; buf.need = BUF_START;
   }
   function startLoops(s) {
     stopLoops();
@@ -1004,10 +1165,10 @@
     streamEnded = false; audioDead = false; posterDrawn = false; rend.lastPaint = 0;
     fedChunks = decodedFrames = 0; firstFeedAt = 0; lateFrames = lateSecs = 0; tickN = 0;
     framesDrawn = 0; lastDrawn = 0;
-    qAuto.lastSwitch = performance.now(); qAuto.goodSince = 0; qAuto.lastJumps = liveJumps;
+    qAuto.lastSwitch = performance.now(); qAuto.slowTicks = qAuto.fastTicks = 0; qAuto.lastJumps = liveJumps; qAuto.lastStalls = 0;
     audioDeadline = performance.now() + (audioDelay + 4) * 1000;
     aStats = { under: 0, drop: 0, re: 0 };
-    segMbps = 0;
+    segMbps = 0; mbpsN = 0;
     hideMsg();
     buf.on = !!s.buffered && mode === "h264"; buf.stalls = 0;
     if (s.buffered && !buf.on) {         // a buffered session, but this browser needs JPEG frames
@@ -1132,7 +1293,7 @@
     stopLoops();
     ui.playing = false; ui.busy = false; ui.pausedPos = 0;
     render();
-    showMsg("Finished", [["Play again", function () { ensureAudio(); playAt(cur.src, 0); }], [backName(), toLibrary]]);
+    showMsg("Finished", [["Play again", function () { ensureAudio(); playAt(cur.src, 0); }], [backName(), toLibrary]], "ok");
     var nx = upNext();
     if (nx) offerNext(nx);               // autoplay next (library tools)
   }
@@ -1152,9 +1313,9 @@
     if (tickN % 4) return;
     drawRate = framesDrawn - lastDrawn; lastDrawn = framesDrawn;
     var lead = audioCtx && anchors.length ? Math.max(0, nextTime - audioCtx.currentTime) : 0;
-    $("stats").textContent = (mode === "h264" ? "H.264" : "JPEG") + " · " + drawRate + " fps" +
+    if (statsOn) $("stats").textContent = (mode === "h264" ? "H.264" : "JPEG") + " · " + drawRate + " fps" +
       (mode === "h264" ? " · q " + frames.length + "+" + pending.length + " · lag " + Math.round(lastLag * 1000) + " ms" : "") +
-      (rend.list.length > 1 ? " · " + canvas.height + "p" : "") +
+      " · " + canvas.height + "p" + (qMode === "auto" ? " auto" : "") +
       (buf.on ? " · buf " + Math.max(0, bufAhead()).toFixed(0) + " s" + (buf.stalls ? " · stalls " + buf.stalls : "") : "") +
       " · audio " + (audioClock() !== null ? Math.round(lead * 1000) + " ms" + (audioMode === "poll" ? " (poll)" : "") : (audioDead ? "off" : "…")) +
       (segMbps ? " · ↓ " + segMbps.toFixed(1) + " Mbps" : "") +
@@ -1194,49 +1355,113 @@
   }
 
   // ------------------------------------------------------------ player UI
-  var ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.500 3.64A1 1 0 0 0 7 4.5z"/></svg>';
-  var ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="1.2"/><rect x="14" y="4" width="5" height="16" rx="1.2"/></svg>';
-  var lastIcon = "";
+  var statsOn = false, showLeft = true, drawn = {};
+  try { statsOn = localStorage.getItem("bb_stats") === "1"; showLeft = localStorage.getItem("bb_left") !== "0"; } catch (e) {}
+  function put(id, html) {               // touch the document only when something changed
+    if (drawn[id] !== html) { $(id).innerHTML = html; drawn[id] = html; }
+  }
+  function putText(id, text) {
+    if (drawn[id] !== text) { $(id).textContent = text; drawn[id] = text; }
+  }
+  function hostOf(src) {
+    var m = /^https?:\/\/([^\/?#]+)/i.exec(src || "");
+    return m ? m[1].replace(/^(www|m)\./, "") : "";
+  }
+  function qLabel() {
+    var r = shownRung() + "p";
+    return icon("quality") + (qMode === "auto" ? '<span>Auto</span><span class="rung">' + r + "</span>" : "<span>" + r + "</span>");
+  }
+  function drawVol() {
+    var shown = vol.muted ? 0 : vol.v;
+    put("volBtn", icon(shown === 0 ? "mute" : shown < 0.5 ? "vol1" : "vol"));
+    $("volFill").style.width = $("volKnob").style.left = (shown * 100) + "%";
+    $("volBtn").setAttribute("aria-label", vol.muted ? "Unmute" : "Mute");
+  }
   function render() {
     if (ui.view !== "player") return;
-    var icon = ui.playing || ui.busy ? ICON_PAUSE : ICON_PLAY;
-    if (icon !== lastIcon) { $("playBtn").innerHTML = icon; lastIcon = icon; }
-    var waiting = ui.busy || (ui.playing && !posterDrawn && !framesDrawn);
+    put("playBtn", icon(ui.playing || ui.busy ? "pause" : "play"));
+    var waiting = ui.busy || (ui.playing && !posterDrawn && !framesDrawn) || (ui.playing && buf.on && buf.waiting);
     $("spinner").classList.toggle("hidden", !waiting);
+    $("player").classList.toggle("loading", waiting);
     var isLink = /^https?:/i.test(cur.src || "");
-    $("busyText").textContent = isLink ? "Opening link…" : "";
-    $("busyText").classList.toggle("hidden", !(ui.busy && isLink));
+    var busyText = ui.playing && buf.waiting ? "Buffering…" : (ui.busy && isLink ? "Opening link…" : (waiting ? "Starting…" : ""));
+    putText("busyText", busyText);
+    $("busyText").classList.toggle("hidden", !(waiting && busyText));
     var seekable = cur.seekable && !!cur.duration;
-    $("qBtn").textContent = qLabel();
+    put("qBtn", qLabel());
     $("rewBtn").disabled = $("fwdBtn").disabled = $("restartBtn").disabled = !seekable;
     $("scrub").classList.toggle("off", !seekable);
+    $("scrub").classList.toggle("drag", ui.dragging);
     var pos = ui.seekTarget !== null ? ui.seekTarget : currentPos();
-    $("posText").textContent = fmt(pos);
+    putText("posText", fmt(pos));
     var live = !cur.duration && cur.src !== "test" && (ui.playing || ui.busy);
-    $("durText").textContent = cur.duration ? fmt(cur.duration) : (live ? "LIVE" : "");
+    putText("durText", cur.duration ? (showLeft ? "-" + fmt(Math.max(0, cur.duration - pos)) : fmt(cur.duration)) : (live ? "LIVE" : ""));
     $("durText").classList.toggle("live", live);
+    putText("subtitle", cur.src === "test" ? "Test pattern" : (live ? "Live" : "") + (isLink ? (live ? " · " : "") + hostOf(cur.src) : (live ? "" : "Library")));
     var frac = cur.duration ? Math.max(0, Math.min(1, pos / cur.duration)) : 0;
     $("scrubFill").style.width = (frac * 100) + "%";
     $("scrubKnob").style.left = (frac * 100) + "%";
+    // how far ahead is already fetched (buffered titles)
+    var bfrac = cur.duration && buf.on && ui.playing ? Math.max(frac, Math.min(1, (cur.offset + buf.fetchedEnd) / cur.duration)) : 0;
+    $("scrubBuf").style.width = (bfrac * 100) + "%";
+    var tip = $("scrubTip");
+    tip.classList.toggle("hidden", !ui.dragging);
+    if (ui.dragging) { tip.style.left = (frac * 100) + "%"; putText("scrubTip", fmt(pos)); }
+    $("stats").classList.toggle("hidden", !statsOn);
+    if (!$("qMenu").classList.contains("hidden")) drawQMenu();
   }
   function pokeUi() {                    // show the controls; hide them again while playing
     $("player").classList.remove("hideui");
     if (hideTimer) clearTimeout(hideTimer);
     hideTimer = setTimeout(function () {
-      if (ui.view === "player" && ui.playing && !ui.dragging && ui.seekTarget === null && $("msg").classList.contains("hidden")) $("player").classList.add("hideui");
+      if (ui.view === "player" && ui.playing && !ui.dragging && !vdrag && ui.seekTarget === null && $("msg").classList.contains("hidden") && $("qMenu").classList.contains("hidden")) $("player").classList.add("hideui");
     }, 4500);
   }
-  function showMsg(text, btns) {
+  // A message over the picture: what happened, and what can be done about it.
+  // The first button is the thing to do; the icon says whether it is trouble.
+  function showMsg(text, btns, kind) {
+    closeQMenu();
     $("msgText").textContent = text;
+    $("msgIcon").innerHTML = icon(kind === "ok" ? "check" : "alert");
+    $("msgIcon").className = kind === "ok" ? "ok" : "";
     var box = $("msgBtns"); box.innerHTML = "";
-    btns.forEach(function (b) {
-      var el = document.createElement("button"); el.className = "pill"; el.textContent = b[0];
+    btns.forEach(function (b, i) {
+      var el = document.createElement("button"); el.className = "pill" + (i === 0 && btns.length > 1 ? " accent" : ""); el.type = "button"; el.textContent = b[0];
       el.addEventListener("click", b[1]); box.appendChild(el);
     });
     $("msg").classList.remove("hidden");
     if (ui.view !== "player") show("player");
   }
   function hideMsg() { $("msg").classList.add("hidden"); }
+  // ---- quality menu: Auto, then every rung this title has
+  function qOptions() {
+    var hs = hasRends() ? rend.list.slice() : QORDER.map(Number);
+    return hs.sort(function (a, b) { return b - a; });
+  }
+  function drawQMenu() {
+    var now = shownRung();
+    var html = '<div class="qh">Picture quality</div>' +
+      '<button type="button" class="qopt' + (qMode === "auto" ? " on" : "") + '" data-q="auto" role="menuitemradio">' + icon("check") +
+      '<span>Auto<span class="sub">Follows your connection' + (hasRends() ? ", changes without a pause" : "") + "</span></span>" +
+      (qMode === "auto" ? '<span class="now">' + now + "p now</span>" : "") + "</button>";
+    qOptions().forEach(function (h) {
+      html += '<button type="button" class="qopt' + (qMode === String(h) ? " on" : "") + '" data-q="' + h + '" role="menuitemradio">' + icon("check") +
+        "<span>" + h + "p" + '<span class="sub">' + (h >= 1080 ? "Full HD" : h >= 720 ? "HD" : "Lighter on the connection") + "</span></span></button>";
+    });
+    put("qMenu", html);
+  }
+  function closeQMenu() { $("qMenu").classList.add("hidden"); }
+  function pickQuality(v) {
+    qMode = v;
+    try { localStorage.setItem("bb_qmode", qMode); } catch (x) {}
+    qAuto.slowTicks = qAuto.fastTicks = 0;
+    if (v !== "auto") {
+      if (hasRends()) setRendition(parseInt(v, 10));           // no gap: only the fetch changes
+      else if (ui.playing && v !== cur.quality) qSwitch(v);    // pinned without renditions: restart on it
+    }
+    closeQMenu(); render(); pokeUi();
+  }
+  window.__bbPickQuality = pickQuality;
   // Two views: home (search, feeds, library) and player. The home view
   // scrolls with the page, so its offset is kept while it is hidden and
   // put back when it returns.
@@ -1253,7 +1478,7 @@
     show("player");
     $("backLabel").textContent = backName();
     $("title").textContent = title || "";
-    lastIcon = "";
+    drawn = {};
     ctx2d.fillStyle = "#000"; ctx2d.fillRect(0, 0, canvas.width, canvas.height);
     render(); pokeUi();
     armTrap();                           // the browser's Back button leaves the player, not the page
@@ -1262,30 +1487,70 @@
     var wasPlaying = ui.playing, p = currentPos();
     stopLoops(); playSeq++;
     if (seekTimer) { clearTimeout(seekTimer); seekTimer = null; }
-    if (wasPlaying) get("/stop", cur.seekable ? { t: p.toFixed(2) } : {}).catch(function () {});
+    // the library is read again once the server has taken the stop (and with it the
+    // resume point), so Continue watching is right however Home is reached
+    var again = function () { loadLibrary(); };
+    if (wasPlaying) get("/stop", cur.seekable ? { t: p.toFixed(2) } : {}).then(again, again);
     ui.playing = false; ui.busy = false; ui.seekTarget = null;
-    hideMsg();
+    hideMsg(); closeQMenu();
     if (wakeLock) { try { wakeLock.release(); } catch (e) {} }
     markProgress(cur.src, cur.seekable ? p : 0);     // the resume point shows on the tile just watched
     show("library");
-    setTimeout(loadLibrary, wasPlaying ? 400 : 0);
+    if (!wasPlaying) setTimeout(loadLibrary, 0);
   }
 
   $("qBtn").addEventListener("click", function (e) {
     e.stopPropagation();
-    var modes = ["auto", "1080", "720", "480"];
-    qMode = modes[(modes.indexOf(qMode) + 1) % modes.length];
-    try { localStorage.setItem("bb_qmode", qMode); } catch (x) {}
-    if (qMode !== "auto" && ui.playing) qSwitch(qMode);   // pinned: go there now
+    var m = $("qMenu");
+    if (m.classList.contains("hidden")) { drawn.qMenu = null; drawQMenu(); m.classList.remove("hidden"); } else closeQMenu();
+    pokeUi();
+  });
+  $("qMenu").addEventListener("click", function (e) {
+    e.stopPropagation();
+    var b = e.target.closest ? e.target.closest(".qopt") : null;
+    if (b) pickQuality(b.getAttribute("data-q"));
+  });
+  $("homeBtn").addEventListener("click", function (e) { e.stopPropagation(); toLibrary(); go("home"); });
+  $("statsBtn").addEventListener("click", function (e) {
+    e.stopPropagation(); statsOn = !statsOn;
+    try { localStorage.setItem("bb_stats", statsOn ? "1" : "0"); } catch (x) {}
+    if (statsOn && !$("stats").textContent) $("stats").textContent = "Measuring…";
     render(); pokeUi();
   });
+  $("durText").addEventListener("click", function (e) {      // time left <-> total length
+    e.stopPropagation(); if (!cur.duration) return;
+    showLeft = !showLeft;
+    try { localStorage.setItem("bb_left", showLeft ? "1" : "0"); } catch (x) {}
+    render(); pokeUi();
+  });
+  $("volBtn").addEventListener("click", function (e) {
+    e.stopPropagation(); ensureAudio();
+    if (!vol.muted && vol.v === 0) setVolume(0.6); else setVolume(null, !vol.muted);
+    pokeUi();
+  });
+  var vdrag = false;
+  (function () {                         // volume bar: drag or tap
+    var bar = $("vol");
+    function at(e) { var r = bar.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); }
+    bar.addEventListener("pointerdown", function (e) {
+      vdrag = true; ensureAudio(); setVolume(at(e));
+      try { bar.setPointerCapture(e.pointerId); } catch (x) {}
+      pokeUi(); e.preventDefault(); e.stopPropagation();
+    });
+    bar.addEventListener("pointermove", function (e) { if (vdrag) { setVolume(at(e)); pokeUi(); } });
+    function done() { vdrag = false; pokeUi(); }
+    bar.addEventListener("pointerup", done); bar.addEventListener("pointercancel", done);
+    bar.addEventListener("click", function (e) { e.stopPropagation(); });
+  })();
+  drawVol();
   $("playBtn").addEventListener("click", function (e) { e.stopPropagation(); togglePlay(); pokeUi(); });
   $("rewBtn").addEventListener("click", function (e) { e.stopPropagation(); seekBy(-30); });
   $("fwdBtn").addEventListener("click", function (e) { e.stopPropagation(); seekBy(30); });
   $("restartBtn").addEventListener("click", function (e) { e.stopPropagation(); seekTo(0); });
   $("backBtn").addEventListener("click", function (e) { e.stopPropagation(); toLibrary(); });
   $("player").addEventListener("click", function (e) {       // tap the picture: show / hide controls
-    if (e.target.closest && e.target.closest("button, #scrub, #msg")) return;
+    if (e.target.closest && e.target.closest("button, #scrub, #vol, #msg, #qMenu")) return;
+    if (!$("qMenu").classList.contains("hidden")) { closeQMenu(); pokeUi(); return; }   // a tap outside the menu closes it
     if ($("player").classList.contains("hideui")) pokeUi();
     else if (ui.playing) $("player").classList.add("hideui");
   });
@@ -1309,6 +1574,10 @@
     if (e.key === " ") { togglePlay(); e.preventDefault(); }
     else if (e.key === "ArrowLeft") seekBy(-30);
     else if (e.key === "ArrowRight") seekBy(30);
+    else if (e.key === "ArrowUp") { setVolume(vol.v + 0.1); e.preventDefault(); }
+    else if (e.key === "ArrowDown") { setVolume(vol.v - 0.1); e.preventDefault(); }
+    else if (e.key === "m" || e.key === "M") setVolume(null, !vol.muted);
+    else if (e.key === "Escape" && !$("qMenu").classList.contains("hidden")) closeQMenu();
     else if (e.key === "Escape" && !document.fullscreenElement) toLibrary();
     pokeUi();
   });
@@ -1375,10 +1644,25 @@
     var m = String(src).match(/[?&]v=([\w-]{6,})/) || String(src).match(/youtu\.be\/([\w-]{6,})/) || String(src).match(/\/shorts\/([\w-]{6,})/);
     return m ? "https://i.ytimg.com/vi/" + m[1] + "/hqdefault.jpg" : null;
   }
-  function spinner(text) { var d = mk("div", "busy"); d.appendChild(mk("i")); d.appendChild(mk("span", null, text || "Loading…")); return d; }
+  // What stands in for content that is on its way: grey shapes of the tiles to
+  // come (round ones for a row of channels), with one line saying what is loading.
+  function spinner(text, kind) {
+    var d = mk("div", "busy"), cap = mk("div", "cap"), i;
+    cap.appendChild(mk("i")); cap.appendChild(mk("span", null, text || "Loading…")); d.appendChild(cap);
+    var box = mk("div", kind === "hrow" ? "skrow" : "skgrid");
+    for (i = 0; i < (kind === "hrow" ? 6 : 4); i++) {
+      if (kind === "hrow") { box.appendChild(mk("div", "sk")); continue; }
+      var c = mk("div", "skcard"); c.appendChild(mk("div", "sk t")); c.appendChild(mk("div", "sk l")); c.appendChild(mk("div", "sk l s")); box.appendChild(c);
+    }
+    d.appendChild(box);
+    return d;
+  }
+  // An empty or failed block: one sentence, and a button when trying again can help.
   function note(text, btnText, btnGo) {
-    var d = mk("div", "note"); d.appendChild(mk("span", null, text));
-    if (btnGo) { var b = mk("button", "pill", btnText); b.type = "button"; b.addEventListener("click", btnGo); d.appendChild(b); }
+    var d = mk("div", "note" + (btnGo && btnText === "Try again" ? " err" : ""));
+    d.insertAdjacentHTML("beforeend", icon(btnGo && btnText === "Try again" ? "alert" : "info"));
+    d.appendChild(mk("span", null, text));
+    if (btnGo) { var b = mk("button", "pill" + (btnText === "Try again" ? " accent" : ""), btnText); b.type = "button"; b.addEventListener("click", btnGo); d.appendChild(b); }
     return d;
   }
   // A titled block of a page. A title that goes somewhere is a button with a chevron.
@@ -1401,7 +1685,7 @@
   function fill(sec, o) {
     if (sec.loading) return sec.loading;
     sec.tried = Date.now();
-    if (!sec.count) { sec.body.innerHTML = ""; sec.body.appendChild(spinner(o.busy)); sec.root.classList.remove("hidden"); }
+    if (!sec.count) { sec.body.innerHTML = ""; sec.body.appendChild(spinner(o.busy, o.cls)); sec.root.classList.remove("hidden"); }
     function done() { sec.loading = false; if (o.after) o.after(); return sec.count; }
     sec.loading = o.load().then(function (d) {
       var box = mk("div", o.cls || "grid"), n = o.draw(d, box) || 0;
@@ -1522,8 +1806,12 @@
   function top() { return nav.stack[nav.stack.length - 1]; }
   function mount() {
     var e = top(), v = $("view");
+    // the library is one fixed block: it is parked in the stash while another page
+    // shows, so it stays in the document and its controls can always be found
+    if (!mount.lib) mount.lib = $("libView");
+    $("stash").appendChild(mount.lib);
     while (v.firstChild) v.removeChild(v.firstChild);
-    if (e.name === "library") e.node.appendChild($("libView")); // the library is one fixed block
+    if (e.name === "library") e.node.appendChild(mount.lib);
     v.appendChild(e.node);
     $("navBack").classList.toggle("hidden", nav.stack.length < 2);
     Array.prototype.forEach.call(document.querySelectorAll("#navTabs [data-tab]"), function (b) {
@@ -1614,6 +1902,7 @@
     S.picks = section(n, "Picked for you", function () { go("list", { title: "Picked for you", picks: true }); });
     S.now = section(n, "Now playing");
     S.cont = section(n, "Continue watching", function () { go("library", {}, { reset: true }); });
+    S.services = section(n, "Services");
     S.followed = section(n, "Live from channels you follow", function () { go("twitch", {}, { reset: true }); });
     S.rec = section(n, "Recommended for you", function () { go("yt", {}, { reset: true }); });
     S.twlive = section(n, "Live on Twitch", function () { go("twitch", {}, { reset: true }); });
@@ -1623,7 +1912,37 @@
     S.lib = section(n, "Library", function () { go("library", {}, { reset: true }); });
     S.links = section(n, "Recent links", function () { go("library", {}, { reset: true }); });
     S.ready = section(n, "Ready to play");
-    [S.picks, S.now, S.cont, S.followed, S.rec, S.lib, S.links, S.ready].forEach(function (s) { s.root.classList.add("hidden"); });
+    [S.picks, S.now, S.cont, S.services, S.followed, S.rec, S.lib, S.links, S.ready].forEach(function (s) { s.root.classList.add("hidden"); });
+  }
+  // Services: subscription apps whose video is copy-protected. This server never
+  // restreams them; a tile opens the service's own web player, the same address
+  // /play hands back as open_url when one of their links is pasted.
+  var SVC_LOOK = { "Netflix": ["#141414", "#e50914"], "Disney+": ["#0e1c3d", "#fff"], "Max": ["#0b1fb8", "#fff"], "Hulu": ["#1ce783", "#0b0c0f"],
+                   "Prime Video": ["#00a8e1", "#fff"], "Apple TV+": ["#000", "#fff"], "Peacock": ["#16161a", "#fff"], "Paramount+": ["#0064ff", "#fff"] };
+  function leaveTo(name, url) {
+    $("leavingText").textContent = "Opening " + name + "…";
+    $("leaving").classList.remove("hidden");
+    setTimeout(function () { location.href = url; }, 60);
+  }
+  window.addEventListener("pageshow", function () { $("leaving").classList.add("hidden"); });   // back from the service
+  function drawServices(list) {
+    var S = home.secs.services;
+    list = (list || []).filter(function (v) { return v && v.name && /^https:\/\//.test(v.url || ""); });
+    S.body.innerHTML = "";
+    if (!list.length) { S.root.classList.add("hidden"); return; }
+    var row = mk("div", "svcrow");
+    list.forEach(function (v) {
+      var look = SVC_LOOK[v.name] || ["", ""];
+      var b = mk("button", "svc", v.name); b.type = "button";
+      b.setAttribute("aria-label", "Open " + v.name + " in its own player");
+      if (look[0]) { b.style.setProperty("--svc-bg", look[0]); b.style.setProperty("--svc-ink", look[1]); }
+      b.insertAdjacentHTML("beforeend", icon("ext").replace('class="ic"', 'class="ic ext"'));
+      b.addEventListener("click", function () { leaveTo(v.name, v.url); });
+      row.appendChild(b);
+    });
+    S.body.appendChild(row);
+    S.body.appendChild(mk("div", "svcnote", "Each opens the service's own player. Sign in there, the same as on your phone; Back returns here."));
+    S.root.classList.remove("hidden");
   }
   function homeCheck() {                 // all blocks settled and nothing on screen: show the fallback
     var S = home.secs, all = [S.picks, S.now, S.cont, S.followed, S.rec, S.twlive, S.lib, S.links].concat(S.shelves);
@@ -2032,8 +2351,8 @@
     var go2 = function () { clearNext(); open(nx.src, nx.name, 0); };
     showMsg("Finished. Next: " + nx.name, [["Play now", go2], ["Cancel", function () {
       clearNext();
-      showMsg("Finished", [["Play again", function () { ensureAudio(); playAt(cur.src, 0); }], [backName(), toLibrary]]);
-    }]]);
+      showMsg("Finished", [["Play again", function () { ensureAudio(); playAt(cur.src, 0); }], [backName(), toLibrary]], "ok");
+    }]], "ok");
     nextTimer = setTimeout(go2, 6000);
   }
   $("libSearch").addEventListener("input", drawAll);
@@ -2085,6 +2404,7 @@
     // recommendations and the Twitch channels he follows.
     var st = getJSON("/status.json").then(function (s) { state.account = !!s.account; state.ytdlp = s.ytdlp !== false; state.picks = !!s.picks; })
       .catch(function () { state.account = false; });
+    getJSON("/api/services").then(function (d) { drawServices(d.services); }).catch(function () {});
     await Promise.all([st, loadMe()]);
     refreshHome(false);
     // Home keeps itself current while it sits open.

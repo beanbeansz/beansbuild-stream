@@ -5,202 +5,184 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <link rel="icon" href="data:," />
-    <title>Truck Launcher</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@300;400;500;600&family=Barlow+Semi+Condensed:wght@500;600&display=swap" rel="stylesheet" />
+    <title>Aaron's Cybertruck</title>
     <style>
-      button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
-
+      /* Same design language as the player (/player): near-black page, soft
+         surfaces, 16-18 px corners, one rose accent, system type, large targets. */
       :root {
-        --bg: #131416;
-        --panel: #1c1e20;
-        --panel-2: #222426;
-        --ink: #f2f3f4;
-        --ink-soft: #9a9ea3;
-        --ink-faint: #6e7276;
-        --line: #2c2e30;
-        --line-bright: #3a3d40;
-        --steel: #c3c7cb;
-        --steel-dim: #7e8388;
-        --accent: #e8e9ea;
-        --accent-ink: #17181a;
+        --bg: #0a0a0c; --s1: #141417; --s2: #1c1c21; --s3: #26262c;
+        --line: rgba(255,255,255,.08); --line2: rgba(255,255,255,.16);
+        --ink: #f4f4f5; --ink2: #d4d4d8; --mut: #a1a1aa; --dim: #71717a;
+        --acc: #e11d48; --acc2: #fb7185;
+        --pad: clamp(18px, 4vw, 56px); --r: 18px; --ease: cubic-bezier(.2, .7, .2, 1);
       }
-
-      * { box-sizing: border-box; }
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
       html, body { margin: 0; padding: 0; }
       body {
-        background:
-          linear-gradient(168deg, #1a1b1d 0%, var(--bg) 34%),
-          var(--bg);
+        background: radial-gradient(1200px 520px at 12% -10%, rgba(225,29,72,.13), transparent 62%), var(--bg);
+        background-attachment: fixed;
         color: var(--ink);
-        font-family: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
-        font-weight: 400;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
         -webkit-font-smoothing: antialiased;
-        padding: max(28px, env(safe-area-inset-top)) clamp(20px, 4vw, 56px) 132px;
+        padding: max(26px, env(safe-area-inset-top)) var(--pad) 136px;
       }
-      .wrap { max-width: 1400px; margin: 0 auto; }
+      .wrap { max-width: 1480px; margin: 0 auto; }
+      @keyframes pageIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+      main { animation: pageIn .32s var(--ease) both; }
 
-      /* ---------- Header: Tesla home-screen panel ---------- */
-      .topbar {
-        position: relative;
-        display: flex; flex-wrap: wrap; align-items: flex-end; gap: 20px 28px;
-        background: linear-gradient(150deg, #212326 0%, #191a1c 58%, #17181a 100%);
-        border: 1px solid var(--line);
-        padding: 30px 32px 28px;
-        clip-path: polygon(0 0, calc(100% - 26px) 0, 100% 26px, 100% 100%, 0 100%);
-        overflow: hidden;
+      /* ---------- header ---------- */
+      .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 26px; }
+      .brand { display: flex; align-items: center; gap: 16px; margin-right: auto; min-width: 0; }
+      .brand .logo {
+        width: 64px; height: 64px; border-radius: 18px; flex: none;
+        background: linear-gradient(140deg, #fb7185, #e11d48 55%, #9f1239);
+        display: flex; align-items: center; justify-content: center;
+        box-shadow: 0 8px 24px rgba(225,29,72,.35);
       }
-      .topbar::after {
-        content: ""; position: absolute; inset: auto 0 0 0; height: 1px;
-        background: linear-gradient(90deg, transparent, rgba(195,199,203,.35), transparent);
-        pointer-events: none;
-      }
-      .wedge-art {
-        position: absolute; right: 18px; top: 10px; width: min(430px, 44vw);
-        opacity: .16; pointer-events: none;
-      }
-      .clock { min-width: 0; margin-right: auto; position: relative; z-index: 1; }
-      .clock .eyebrow {
-        font-size: 12px; font-weight: 600; letter-spacing: .34em;
-        text-transform: uppercase; color: var(--steel-dim); margin-bottom: 8px;
-      }
+      .brand .logo svg { width: 30px; height: 30px; fill: #fff; }
+      .clock { min-width: 0; }
+      .clock .eyebrow { font-size: 15px; font-weight: 600; letter-spacing: .02em; color: var(--mut); }
       .clock .time {
-        font-size: clamp(58px, 7vw, 92px); font-weight: 300; line-height: .95;
-        letter-spacing: -.015em; font-variant-numeric: tabular-nums; color: #ffffff;
+        font-size: clamp(46px, 5.4vw, 68px); font-weight: 700; line-height: 1;
+        letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: #fff; margin-top: 2px;
       }
-      .clock .date {
-        color: var(--ink-soft); font-size: 16px; font-weight: 400;
-        letter-spacing: .14em; text-transform: uppercase; margin-top: 10px;
-      }
+      .clock .date { color: var(--mut); font-size: 17px; font-weight: 500; margin-top: 6px; }
 
-      .search {
-        display: flex; flex: 1 1 360px; max-width: 580px; gap: 10px;
-        position: relative; z-index: 1; align-self: center;
-      }
+      .search { display: flex; flex: 1 1 380px; max-width: 640px; gap: 10px; }
       .search input {
-        flex: 1 1 auto; min-width: 0; height: 58px;
-        background: #101112; color: var(--ink);
-        border: 1px solid var(--line-bright); border-radius: 4px;
-        padding: 0 18px; font: inherit; font-size: 17px; font-weight: 400;
+        flex: 1 1 auto; min-width: 0; height: 64px;
+        background: var(--s1); color: var(--ink);
+        border: 1px solid var(--line2); border-radius: 32px;
+        padding: 0 26px; font: inherit; font-size: 19px;
+        transition: border-color .15s, background .15s;
       }
-      .search input::placeholder { color: var(--ink-faint); }
-      .search input:focus-visible { outline: 2px solid var(--steel); outline-offset: 1px; }
+      .search input::placeholder { color: var(--dim); }
+      .search input:focus { outline: none; border-color: var(--acc2); background: var(--s2); }
       .btn {
-        appearance: none; border: 1px solid var(--line-bright); cursor: pointer;
-        background: #26282b; color: var(--ink);
-        height: 58px; padding: 0 22px; border-radius: 4px;
-        font: inherit; font-size: 15px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase;
-        display: inline-flex; align-items: center; gap: 9px; white-space: nowrap;
-        clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+        appearance: none; cursor: pointer;
+        border: 1px solid var(--line2); background: var(--s2); color: var(--ink);
+        height: 64px; padding: 0 28px; border-radius: 32px;
+        font: inherit; font-size: 18px; font-weight: 650;
+        display: inline-flex; align-items: center; justify-content: center; gap: 10px; white-space: nowrap;
+        transition: transform .12s var(--ease), background .15s;
       }
-      .btn svg { width: 19px; height: 19px; flex: none; }
-      .btn:active { transform: translateY(1px); }
-      .btn-accent { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-      /* Fullscreen is the core action in the truck browser — make it unmissable */
-      #fsBtn {
-        position: relative; z-index: 1; align-self: center;
-        height: 68px; padding: 0 30px; font-size: 17px; font-weight: 600; letter-spacing: .08em;
-        background: #ffffff; border-color: #ffffff; color: #111214;
-        box-shadow: 0 0 0 1px rgba(255,255,255,.25), 0 10px 30px rgba(0,0,0,.45);
-      }
-      #fsBtn svg { width: 23px; height: 23px; }
-      #fsBtn:active { transform: translateY(1px); }
+      .btn svg { width: 22px; height: 22px; flex: none; }
+      .btn:active { transform: scale(.96); background: var(--s3); }
+      .btn:focus-visible, .tile:focus-visible { outline: 3px solid var(--acc2); outline-offset: 3px; }
+      .btn-accent { background: var(--acc); border-color: var(--acc); color: #fff; min-width: 96px; }
+      .btn-accent:active { background: #be123c; }
 
-      /* Tesla-style bottom dock: fullscreen stays one big tap away while scrolling */
+      /* fullscreen stays one big tap away while scrolling */
       .dock {
         position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
-        background: rgba(19,20,22,.92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-        border-top: 1px solid var(--line-bright);
-        padding: 12px clamp(14px, 4vw, 56px) calc(12px + env(safe-area-inset-bottom));
+        background: rgba(10,10,12,.86); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+        border-top: 1px solid var(--line);
+        padding: 14px var(--pad) calc(14px + env(safe-area-inset-bottom));
         display: flex; justify-content: center;
       }
-      .dock .btn {
-        flex: 1 1 auto; max-width: 560px; height: 64px; justify-content: center;
-        font-size: 17px; font-weight: 600; letter-spacing: .08em;
-        background: #ffffff; border-color: #ffffff; color: #111214;
-      }
-      .dock .btn svg { width: 23px; height: 23px; }
+      .dock .btn { flex: 1 1 auto; max-width: 560px; height: 68px; font-size: 19px; background: #fff; border-color: #fff; color: #0a0a0c; }
+      .dock .btn:active { background: #e4e4e7; }
+      .dock .btn svg { width: 24px; height: 24px; }
 
-      /* ---------- Sections & tiles: calm satin panels ---------- */
-      section { margin-top: 42px; }
+      /* ---------- the stream: the front door ---------- */
+      .hero {
+        position: relative; display: flex; align-items: center; gap: 26px;
+        margin-top: 30px; padding: 34px 36px; min-height: 190px;
+        border-radius: 26px; text-decoration: none; color: #fff; overflow: hidden;
+        background: linear-gradient(115deg, #9f1239 0%, #e11d48 46%, #fb7185 130%);
+        box-shadow: 0 18px 50px rgba(225,29,72,.28), inset 0 0 0 1px rgba(255,255,255,.14);
+        transition: transform .14s var(--ease), box-shadow .2s;
+      }
+      .hero::before {
+        content: ""; position: absolute; right: -90px; top: -130px; width: 520px; height: 520px; border-radius: 50%;
+        background: radial-gradient(closest-side, rgba(255,255,255,.22), transparent 70%); pointer-events: none;
+      }
+      .hero:active { transform: scale(.985); }
+      .hero .mark {
+        position: relative; flex: none; width: 108px; height: 108px; border-radius: 50%;
+        background: #fff; display: flex; align-items: center; justify-content: center;
+        box-shadow: 0 10px 30px rgba(0,0,0,.3);
+      }
+      .hero .mark svg { width: 46px; height: 46px; fill: var(--acc); margin-left: 6px; }
+      .hero .txt { position: relative; min-width: 0; flex: 1; }
+      .hero .kicker { font-size: 15px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .85; }
+      .hero .name { display: block; font-size: clamp(32px, 3.6vw, 48px); font-weight: 800; letter-spacing: -.025em; line-height: 1.05; margin-top: 6px; }
+      .hero .sub { display: block; font-size: 19px; font-weight: 500; margin-top: 10px; opacity: .92; }
+      .hero .open {
+        position: relative; flex: none; height: 68px; padding: 0 34px; border-radius: 34px;
+        background: rgba(10,10,12,.88); color: #fff; font-size: 20px; font-weight: 700;
+        display: inline-flex; align-items: center; gap: 10px;
+      }
+      .hero .open svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+      /* ---------- sections & tiles ---------- */
+      section { margin-top: 46px; }
       h2 {
-        font-size: 15px; font-weight: 600; letter-spacing: .3em; text-transform: uppercase;
-        margin: 0 0 18px; color: var(--steel);
-        display: flex; align-items: baseline; gap: 14px;
+        font-size: 27px; font-weight: 750; letter-spacing: -.015em; margin: 0 0 18px; color: #fff;
+        display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px;
       }
-      h2::before {
-        content: ""; align-self: center; flex: none;
-        width: 22px; height: 10px; background: var(--steel-dim);
-        clip-path: polygon(0 100%, 100% 100%, 100% 0);
-      }
-      h2 .count {
-        font-size: 14px; color: var(--ink-faint); font-weight: 400;
-        letter-spacing: .04em; text-transform: none;
-      }
-      h2::after { content: ""; flex: 1; height: 1px; background: var(--line); align-self: center; }
+      h2 .count { font-size: 17px; color: var(--mut); font-weight: 500; letter-spacing: 0; }
 
-      .grid {
-        display: grid; gap: 12px;
-        grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
-      }
+      .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(248px, 1fr)); }
       .tile {
         position: relative; display: flex; flex-direction: column; justify-content: flex-end;
-        gap: 4px; min-height: 148px; padding: 62px 20px 20px;
-        text-decoration: none; overflow: hidden;
-        background: linear-gradient(155deg, var(--panel-2) 0%, var(--panel) 62%);
-        border: 1px solid var(--line);
-        color: var(--ink);
-        clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%);
-        transition: background .15s ease, border-color .15s ease;
+        gap: 5px; min-height: 178px; padding: 104px 22px 22px;
+        text-decoration: none; overflow: hidden; color: var(--ink);
+        background: var(--s1); border: 1px solid var(--line); border-radius: var(--r);
+        transition: transform .14s var(--ease), background .15s, border-color .15s;
       }
-      .tile:hover { background: linear-gradient(155deg, #2a2c2f 0%, #212325 62%); border-color: var(--line-bright); }
-      .tile:active { background: #26282b; }
-      .tile:focus-visible { outline: 2px solid var(--steel); outline-offset: 2px; }
+      /* a wash of the service's own colour, so each tile reads at a glance */
+      .tile::before {
+        content: ""; position: absolute; left: -70px; top: -90px; width: 300px; height: 260px; border-radius: 50%;
+        background: var(--tile-bg, transparent); opacity: .2; filter: blur(46px); pointer-events: none;
+      }
+      .tile:hover { background: var(--s2); border-color: var(--line2); }
+      .tile:active { transform: scale(.97); background: var(--s2); }
       .tile .mark {
-        position: absolute; top: 18px; left: 20px;
-        display: flex; align-items: center; height: 30px;
+        position: absolute; top: 22px; left: 22px; width: 66px; height: 66px; border-radius: 18px;
+        background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08);
+        display: flex; align-items: center; justify-content: center;
       }
-      .tile .mark svg { display: block; }
-      .tile .name {
-        font-size: 21px; font-weight: 500; line-height: 1.1; letter-spacing: .01em; color: #ffffff;
-      }
-      .tile .sub { font-size: 14px; font-weight: 400; color: var(--ink-soft); }
-      .tile.hero { grid-column: span 2; min-height: 172px; background: linear-gradient(120deg, #471014 0%, #1c0b0d 48%, #141518 100%); border-color: #7a1d22; }
-      .tile.hero:hover { background: linear-gradient(120deg, #5a171c 0%, #230f11 48%, #191b1e 100%); border-color: #e82127; }
-      .tile.hero .name { font-size: 27px; font-weight: 650; }
-      .tile.hero .sub { color: #eec3c6; }
+      .tile .mark svg { display: block; transform: scale(1.12); }
+      .tile .name { position: relative; font-size: 23px; font-weight: 700; line-height: 1.12; letter-spacing: -.01em; color: #fff; }
+      .tile .sub { position: relative; font-size: 16px; color: var(--mut); line-height: 1.3; }
 
       footer {
-        margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line);
-        color: var(--ink-faint); font-size: 14px; font-weight: 400;
-        display: flex; flex-wrap: wrap; gap: 6px 26px; letter-spacing: .02em;
+        margin-top: 54px; padding-top: 20px; border-top: 1px solid var(--line);
+        color: var(--dim); font-size: 15px; display: flex; flex-wrap: wrap; gap: 6px 26px;
       }
 
-      @media (max-width: 640px) {
-        body { padding-left: 14px; padding-right: 14px; padding-top: 18px; }
-        .topbar { padding: 22px 18px 20px; }
-        .wedge-art { width: 62vw; opacity: .1; }
-        .clock .time { font-size: 56px; }
-        .clock .date { font-size: 13px; }
-        .grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
-        .tile { min-height: 128px; padding: 54px 14px 14px; }
-        .tile .name { font-size: 18px; }
-        .tile .mark { top: 13px; left: 14px; }
-        .search { flex-basis: 100%; max-width: none; order: 3; }
-        .btn { padding: 0 15px; height: 54px; }
-        .search input { height: 54px; }
-        section { margin-top: 34px; }
-      }
       .opening {
-        position: fixed; inset: 0; z-index: 50; display: none;
+        position: fixed; inset: 0; z-index: 50; display: none; flex-direction: column; gap: 22px;
         align-items: center; justify-content: center;
-        background: var(--bg); color: var(--ink-soft);
-        font-size: 17px; letter-spacing: .08em;
+        background: var(--bg); color: var(--ink2); font-size: 22px; font-weight: 600;
       }
+      .opening::before {
+        content: ""; width: 56px; height: 56px; border-radius: 50%;
+        border: 5px solid rgba(255,255,255,.14); border-top-color: var(--acc); animation: spin .9s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
       .opening.show { display: flex; }
+
+      @media (max-width: 760px) {
+        body { padding-top: 18px; }
+        .brand .logo { width: 52px; height: 52px; border-radius: 15px; }
+        .search { flex-basis: 100%; max-width: none; order: 3; }
+        #fsBtn { display: none; }                       /* the dock has it */
+        .hero { flex-wrap: wrap; padding: 24px 22px; gap: 18px; }
+        .hero .mark { width: 76px; height: 76px; }
+        .hero .mark svg { width: 34px; height: 34px; }
+        .hero .open { width: 100%; justify-content: center; }
+        .grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+        .tile { min-height: 156px; padding: 88px 16px 16px; }
+        .tile .mark { top: 16px; left: 16px; width: 58px; height: 58px; }
+        .tile .name { font-size: 20px; }
+        h2 { font-size: 23px; }
+        section { margin-top: 36px; }
+      }
       @media (prefers-reduced-motion: reduce) {
-        .btn:active, .tile:active { transform: none; }
+        main, .opening::before { animation: none; }
+        .btn:active, .tile:active, .hero:active { transform: none; }
       }
     </style>
   </head>
@@ -208,11 +190,13 @@
     <div class="wrap">
 
       <div class="topbar">
-        <svg class="wedge-art" viewBox="0 0 460 130" fill="none" stroke="#c3c7cb" stroke-width="2" aria-hidden="true"><path d="M8 102 L96 94 L196 40 L268 16 L356 58 L438 76 L446 102"/><path d="M8 102 H446"/><circle cx="112" cy="102" r="21"/><circle cx="352" cy="102" r="21"/><path d="M133 102 H331 M373 102 H425 M29 102 H91" stroke-width="1.5"/><path d="M196 40 L262 40 L268 16" stroke-width="1.5" opacity=".7"/></svg>
-        <div class="clock" aria-label="Current time">
-          <div class="eyebrow">Cybertruck</div>
-          <div class="time" id="clockTime">--:--</div>
-          <div class="date" id="clockDate">&nbsp;</div>
+        <div class="brand">
+          <span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 8 5.2z"/></svg></span>
+          <div class="clock" aria-label="Current time">
+            <div class="eyebrow">Aaron's Cybertruck</div>
+            <div class="time" id="clockTime">--:--</div>
+            <div class="date" id="clockDate">&nbsp;</div>
+          </div>
         </div>
 
         <form class="search" id="searchForm" role="search">
@@ -228,13 +212,19 @@
       </div>
 
       <main>
+        <a class="hero" id="streamTile" href="https://beanss-mac-mini.tailaa0dc8.ts.net/player">
+          <span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 8 5.2z"/></svg></span>
+          <span class="txt">
+            <span class="kicker">Watch now</span>
+            <span class="name">Aaron's Cybertruck Stream</span>
+            <span class="sub">Search, your feeds and your library. Plays while you drive.</span>
+          </span>
+          <span class="open">Open <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+        </a>
+
         <section aria-labelledby="h-watch">
           <h2 id="h-watch">Watch <span class="count">Video &amp; streaming</span></h2>
           <div class="grid">
-            <a class="tile hero" href="https://beanss-mac-mini.tailaa0dc8.ts.net/player">
-              <span class="mark"><svg width="40" height="40" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.2" fill="none" stroke="#e82127" stroke-width="1.6"/><path d="M9.6 7.8v8.4L16.8 12z" fill="#ffffff"/></svg></span>
-              <span class="name">Aaron's Cybertruck Stream</span><span class="sub">Search, your feeds and your library. Plays while you drive.</span>
-            </a>
             <a class="tile" href="#/go/aHR0cHM6Ly93d3cueW91dHViZS5jb20vdHY" style="--tile-bg:#ff0000;--tile-ink:#ffffff">
               <span class="mark"><svg width="34" height="24" viewBox="0 0 34 24" aria-hidden="true"><rect width="34" height="24" rx="6" fill="#ffffff"/><path d="M14 7.2v9.6L22.4 12z" fill="#ff0000"/></svg></span>
               <span class="name">YouTube</span><span class="sub">Videos &amp; subscriptions</span>

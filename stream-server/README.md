@@ -44,7 +44,7 @@ In the truck, open this once and bookmark it:
 
 It sets a long-lived cookie and lands on the library. `/player` is the same
 page without the login step. `/launcher/` serves the launcher from this
-server too, so its Mac Stream tile works from the same address.
+server too, so its Aaron's Cybertruck Stream banner works from the same address.
 
 Make a token with `openssl rand -hex 16`. It is the only thing between the
 public internet and the server, so keep it long.
@@ -341,6 +341,7 @@ All need the cookie (or `?k=<token>`) when `--token` is set; otherwise `401`.
 | `/api/twitch/me` | `{configured, logged_in, source, user, redirect_uri}`, never a secret |
 | `/api/twitch/logout` | forget and revoke the Twitch login (needs the `X-BB-Req: 1` header) |
 | `/twitch/login`, `/twitch/callback` | the Twitch login redirect, see Twitch data and login |
+| `/api/services` | the Services row: `{services: [{name, url}]}`, each the service's own website. Nothing from these is ever fetched, proxied or played by this server |
 | `/thumb?src=S` | JPEG poster for a title (cached in `.thumbs/`) |
 | `/seg?i=N&s=SESSION` | H.264 segment N |
 | `/audio?s=SESSION&d=DELAY` | PCM stream; add `poll=1&from=BYTE` for polling |
@@ -361,8 +362,63 @@ holder supplies, including addresses on the Mac's own network.
 - `?av=<ms>` shifts the picture against the sound (positive = picture later)
   and is remembered on that device. Use it if the truck's audio path adds a
   delay the browser does not report.
-- The small grey line at the top of the player shows mode, drawn fps, queue
-  sizes, frame lag and audio lead.
+- The ⓘ button at the top of the player shows the technical line: mode,
+  drawn fps, queue sizes, frame lag, buffer, audio lead and measured link
+  speed. It is off until tapped and the choice is remembered.
+
+### Controls
+
+Every button is an icon button of at least 64 px, sized for a car screen. The
+controls fade while a title plays; a tap on the picture brings them back.
+
+| Control | What it does |
+| --- | --- |
+| Back (top left) | leaves the player for the page it was opened from, at the same scroll position |
+| Home (top right) | leaves the player for Home |
+| Play / pause, −30 s, +30 s (centre) | transport. The skip buttons and Start over are greyed out on live streams |
+| Seek bar | played part in the accent colour, buffered part lighter behind it; drag or tap to seek, with the target time shown above the finger |
+| Time | elapsed on the left; on the right the time left (`-12:34`), or the total length after a tap. Live streams show LIVE |
+| Speaker + volume bar | mute and level. Applied in the page (the truck's own volume is untouched) and remembered. Keys: ↑ ↓ M |
+| Start over | back to 0:00 |
+| Quality | shows the rung being played (`Auto 720p`, or `1080p` when pinned). Opens a menu with Auto and each rung the title has |
+
+Loading shelves show skeleton cards. A failed start or a dropped stream shows a
+message over the picture with an icon, **Try again** and **Back**.
+
+### Quality and Auto
+
+Where the server encodes renditions side by side, changing rung only changes
+which rendition the next segments come from: no restart, no gap in the picture,
+and the sound is never touched. Auto works from three signals:
+
+- **Measured speed** of segment downloads. The clock starts when the response
+  headers arrive, not when the request is sent, because `/seg` may wait on the
+  server for a segment that does not exist yet (long-poll) and that wait says
+  nothing about the link. A download too quick to time counts only as a lower
+  bound and never lowers the estimate. A download that drags is reported
+  while it drags. The estimate believes bad news quickly and good news slowly.
+- **Stalls and skips**: a buffered title running dry, or a live stream that
+  had to skip ahead, steps down at once whatever the measurement says.
+- **The buffer**: a buffered title with more than 12 s in hand is left alone.
+
+Auto steps down as soon as the link cannot carry the current rung, and steps
+up only after ten seconds of clear room for the next rung, at least 15 s after
+the last change and a minute after the last trouble. The first rung of a
+session is chosen from the speed the previous session measured.
+
+Sound comes first: audio is the master clock, the picture follows it, and the
+player holds up to 2.5 s of audio scheduled ahead. After a stall the buffered
+path waits for a growing reserve (1.5, then 3, then 6 s) before it resumes, so
+a weak link produces one longer pause rather than a stutter. Sessions fade in
+and out over 60 ms instead of cutting.
+
+### Services row
+
+Home has a Services row: Netflix, Disney+, Max, Hulu, Prime Video, Apple TV+,
+Peacock, Paramount+. These are DRM services. A tile shows a short hand-off
+screen and then opens the service's own website in the same tab; the browser's
+Back returns to Home. The server never fetches, proxies or restreams them.
+Whether a given service plays in the truck's browser is up to that service.
 
 ## Measured
 

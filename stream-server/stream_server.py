@@ -23,6 +23,7 @@ Endpoints (all but /login need the token when --token is set):
   /stop?t=SEC           (same header rule) pause: stop decoding now and
                         remember the position
   /api/library          JSON list of the --media folder
+  /api/services         the subscription services of the Services row (name, address of their own player)
   /api/twitch?c=NAME    a Twitch channel: live state and past broadcasts
   /api/twitch/live      top live streams (game=ID: one category)
   /api/twitch/games     top categories
@@ -364,6 +365,18 @@ DRM_SERVICES = [
     ("open.spotify.com", "Spotify", "https://open.spotify.com"),
     ("music.apple.com", "Apple Music", "https://music.apple.com"),
 ]
+# The player's "Services" row: these, in this order, each opening the service's own
+# web player (the same address /play hands back as open_url). Never restreamed.
+SERVICE_SHELF = ("Netflix", "Disney+", "Max", "Hulu", "Prime Video", "Apple TV+", "Peacock", "Paramount+")
+
+
+def service_shelf():
+    homes = {}
+    for _dom, name, home in DRM_SERVICES:
+        homes.setdefault(name, home)
+    return [{"name": n, "url": homes[n]} for n in SERVICE_SHELF if n in homes]
+
+
 DIRECT_EXT = (".mp4", ".m4v", ".mkv", ".mov", ".webm", ".avi", ".ts", ".m2ts", ".flv",
               ".mpg", ".mpeg", ".m3u8", ".mpd", ".mp3", ".aac", ".ogv")
 DIRECT_TYPES = ("video/", "audio/", "application/vnd.apple.mpegurl", "application/x-mpegurl",
@@ -3057,6 +3070,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, feed_response(q.get("feed", [""])[0]))
             except SourceError as e:
                 self._json(e.code, e.as_json())
+        elif path == "/api/services":
+            self._json(200, {"services": service_shelf()})
         elif path == "/api/picks":
             self._json(200, picks_response())
         elif path == "/api/ytchannels":
@@ -3128,7 +3143,7 @@ class Handler(BaseHTTPRequestHandler):
                 f"position: {s['position']}\nduration: {s['duration']}\n"
                 f"decoding: {'on' if s['decoding'] else 'idle (starts when a viewer connects)'}\n"
                 f"viewers: {s['viewers']}\nencoder: {s['encoder']}\n"
-                "endpoints: /player /status.json /play /stop /api/library /api/ytsearch /api/ytfeed /api/ytchannels /api/ytchannel /api/picks /api/twitch /api/twitch/live /api/twitch/games /api/twitch/search /api/twitch/followed /api/twitch/me /thumb /seg /frame.jpg /frames /audio /login\n"))
+                "endpoints: /player /status.json /play /stop /api/library /api/ytsearch /api/ytfeed /api/ytchannels /api/ytchannel /api/picks /api/services /api/twitch /api/twitch/live /api/twitch/games /api/twitch/search /api/twitch/followed /api/twitch/me /thumb /seg /frame.jpg /frames /audio /login\n"))
         else:
             self._send(404, "not found")
 
