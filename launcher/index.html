@@ -166,6 +166,10 @@
         font-size: 21px; font-weight: 500; line-height: 1.1; letter-spacing: .01em; color: #ffffff;
       }
       .tile .sub { font-size: 14px; font-weight: 400; color: var(--ink-soft); }
+      .tile.hero { grid-column: span 2; min-height: 172px; background: linear-gradient(120deg, #471014 0%, #1c0b0d 48%, #141518 100%); border-color: #7a1d22; }
+      .tile.hero:hover { background: linear-gradient(120deg, #5a171c 0%, #230f11 48%, #191b1e 100%); border-color: #e82127; }
+      .tile.hero .name { font-size: 27px; font-weight: 650; }
+      .tile.hero .sub { color: #eec3c6; }
 
       footer {
         margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line);
@@ -227,9 +231,9 @@
         <section aria-labelledby="h-watch">
           <h2 id="h-watch">Watch <span class="count">Video &amp; streaming</span></h2>
           <div class="grid">
-            <a class="tile" href="/launcher/player.html">
-              <span class="mark"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="1.5"/><path d="M9.5 21h5M12 17v4"/></svg></span>
-              <span class="name">Mac Stream</span><span class="sub">Your Mac, decoded server-side to canvas</span>
+            <a class="tile hero" href="https://beanss-mac-mini.tailaa0dc8.ts.net/player">
+              <span class="mark"><svg width="40" height="40" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.2" fill="none" stroke="#e82127" stroke-width="1.6"/><path d="M9.6 7.8v8.4L16.8 12z" fill="#ffffff"/></svg></span>
+              <span class="name">Aaron's Cybertruck Stream</span><span class="sub">Search, your feeds and your library. Plays while you drive.</span>
             </a>
             <a class="tile" href="#/go/aHR0cHM6Ly93d3cueW91dHViZS5jb20vdHY" style="--tile-bg:#ff0000;--tile-ink:#ffffff">
               <span class="mark"><svg width="34" height="24" viewBox="0 0 34 24" aria-hidden="true"><rect width="34" height="24" rx="6" fill="#ffffff"/><path d="M14 7.2v9.6L22.4 12z" fill="#ff0000"/></svg></span>
@@ -278,6 +282,28 @@
             <a class="tile" href="#/go/aHR0cHM6Ly9hcHAucGxleC50dg" style="--tile-bg:#191919;--tile-ink:#ebaf00">
               <span class="mark"><svg width="26" height="30" viewBox="0 0 22 26" fill="#ebaf00" aria-hidden="true"><path d="M2 2h7l9 11-9 11H2l9-11z" opacity=".95"/></svg></span>
               <span class="name">Plex</span><span class="sub">Your library &amp; free movies</span>
+            </a>
+          </div>
+        </section>
+
+        <section aria-labelledby="h-apps">
+          <h2 id="h-apps">Truck Apps <span class="count">Built for the big screen</span></h2>
+          <div class="grid">
+            <a class="tile" href="/launcher/weather.html">
+              <span class="mark"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#f5c542" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="#f5c542" stroke="none"/><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5 5l1.7 1.7M17.3 17.3L19 19M19 5l-1.7 1.7M6.7 17.3L5 19"/></svg></span>
+              <span class="name">Weather &amp; Radar</span><span class="sub">Fremont forecast, next hours, live radar</span>
+            </a>
+            <a class="tile" href="/launcher/news.html">
+              <span class="mark"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#eef0f2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h13v14H6a2 2 0 0 1-2-2z"/><path d="M17 8h1.5A1.5 1.5 0 0 1 20 9.5V17a2 2 0 0 1-2 2"/><path d="M7.5 9h6M7.5 12.5h6M7.5 16h6"/></svg></span>
+              <span class="name">News</span><span class="sub">Top stories and tech headlines</span>
+            </a>
+            <a class="tile" href="#/go/aHR0cHM6Ly9jYWxlbmRhci5nb29nbGUuY29t">
+              <span class="mark"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#7db4ff" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 2.8V6M16 2.8V6"/></svg></span>
+              <span class="name">Calendar</span><span class="sub">Your Google Calendar</span>
+            </a>
+            <a class="tile" href="https://beanss-mac-mini.tailaa0dc8.ts.net/player">
+              <span class="mark"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#e82127" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6.5" width="13" height="11" rx="2"/><path d="M15.5 10.8l6-3.3v9l-6-3.3"/></svg></span>
+              <span class="name">Sentry &amp; Dashcam</span><span class="sub">Clips copied to the Mac play in the Stream library</span>
             </a>
           </div>
         </section>
