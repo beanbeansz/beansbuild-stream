@@ -61,6 +61,7 @@ import sys
 import tempfile
 import threading
 import time
+import calendar
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -562,7 +563,14 @@ def _yt_results(info, limit):
         live = bool(e.get("is_live")) or status == "is_live" or e.get("concurrent_view_count") is not None
         dur = e.get("duration")
         seen.add(vid)
+        when = e.get("timestamp") or e.get("release_timestamp")
+        if not isinstance(when, (int, float)) and re.match(r"^\d{8}$", str(e.get("upload_date") or "")):
+            try:
+                when = calendar.timegm(time.strptime(e["upload_date"], "%Y%m%d"))
+            except ValueError:
+                when = None
         results.append({
+            "date": int(when) if isinstance(when, (int, float)) and when > 0 else None,
             "id": vid, "url": "https://www.youtube.com/watch?v=" + vid,
             "title": (e.get("title") or "").strip() or vid,
             "channel": e.get("channel") or e.get("uploader") or "",
@@ -773,6 +781,190 @@ def channel_response(cid, tab):
         out.append(dict(r, position=saved.get("position", 0.0) if not r["live"] else 0.0))
     return {"channel": {"id": payload["id"], "name": payload["name"]},
             "results": out, "cached": cached}
+
+
+# ------------------------------------------------------------- picked for you
+# /api/picks is one shelf of up to 24 videos, built in this order:
+#   1. the owner's YouTube Home feed (his real recommendations),
+#   2. the newest from his subscriptions,
+#   3. picks.json next to this script, for the places still open:
+#        {"searches": ["term", ...], "channels": ["UC... id" or "@handle", ...]}
+# 1 and 2 need his cookies; when they are missing, stale or empty the shelf
+# is filled from picks.json alone, and when they fill it picks.json is not
+# used at all. Nothing to show is an empty list, never an error, and one
+# source failing does not affect the others.
+PICKS_FILE = os.path.join(HERE, "picks.json")
+PICKS_TTL = 600                 # the merged shelf is rebuilt this often
+PICKS_MAX = 24                  # videos on the shelf
+PICKS_SUBS = 8                  # places kept for subscriptions when the Home feed could fill the shelf
+PICKS_PER_SOURCE = 6            # at most this many from one search or channel
+PICKS_SOURCES = 16              # searches + channels read from the file
+_picks = {"key": None, "at": 0.0, "ttl": 0, "payload": None, "building": False}
+_picks_lock = threading.Lock()
+
+
+def picks_config():
+    """(searches, channels, file stamp). Anything unusable is skipped."""
+    try:
+        st = os.stat(PICKS_FILE)
+        with open(PICKS_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return [], [], None
+    if not isinstance(d, dict):
+        return [], [], None
+
+    def clean(v, ok):
+        out = []
+        for x in v if isinstance(v, list) else []:
+            x = " ".join(x.split())[:200] if isinstance(x, str) else ""
+            if x and ok(x) and x.lower() not in [o.lower() for o in out]:
+                out.append(x)
+        return out
+    searches = clean(d.get("searches"), lambda x: True)[:PICKS_SOURCES]
+    channels = clean(d.get("channels"), lambda x: bool(_CHAN_ID.match(x) or _CHAN_HANDLE.match(x)))
+    return searches, channels[:max(0, PICKS_SOURCES - len(searches))], (st.st_mtime, st.st_size)
+
+
+def _picks_account():
+    """The owner's real YouTube recommendations: his Home feed first, then
+    the newest from his subscriptions. Both in YouTube's own order. Returns
+    (videos, sources tried, sources failed)."""
+    if not (CFG.cookies or CFG.browser_cookies):
+        return [], 0, 0
+    got, failed = {}, []
+
+    def one(feed):
+        try:
+            got[feed] = yt_feed(feed)[1]
+            if not got[feed]:
+                log(f"picks: account feed {feed} came back empty")
+        except SourceError as e:
+            failed.append(feed)
+            log(f"picks: account feed {feed} failed: {e}")
+        except Exception as e:      # one bad source must never sink the shelf
+            failed.append(feed)
+            log(f"picks: account feed {feed} failed: {type(e).__name__}: {e}")
+    for feed in ("home", "subscriptions"):      # yt_feed runs one at a time anyway
+        one(feed)
+    home, subs, out, seen = got.get("home") or [], got.get("subscriptions") or [], [], set()
+
+    def take(rows, room):
+        left = []
+        for r in rows:
+            if r["id"] in seen:
+                continue
+            if room > 0:
+                seen.add(r["id"])
+                out.append(r)
+                room -= 1
+            else:
+                left.append(r)
+        return left
+    # Home leads; a few places are kept for subscriptions when both answer
+    more_home = take(home, PICKS_MAX - min(PICKS_SUBS, len(subs)))
+    more_subs = take(subs, PICKS_MAX - len(out))
+    take(more_home, PICKS_MAX - len(out))
+    take(more_subs, PICKS_MAX - len(out))
+    return out, 2, len(failed)
+
+
+def _picks_fallback(searches, channels, room, seen):
+    """picks.json: its searches and channels fill the places still open."""
+    jobs = [("search", t) for t in searches] + [("channel", c) for c in channels]
+    lists, failed = [None] * len(jobs), []
+
+    def one(i, kind, what):
+        try:
+            res = yt_search(what)[1] if kind == "search" else yt_channel(what, "videos")[0]["results"]
+            lists[i] = [r for r in res if not r["live"]] or res
+        except SourceError as e:
+            failed.append(what)
+            log(f"picks: {kind} {what!r} failed: {e}")
+        except Exception as e:      # one bad source must never sink the shelf
+            failed.append(what)
+            log(f"picks: {kind} {what!r} failed: {type(e).__name__}: {e}")
+    threads = [threading.Thread(target=one, args=(i, k, w), daemon=True) for i, (k, w) in enumerate(jobs)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    merged = []
+    for rank in range(PICKS_PER_SOURCE):        # take turns, so every interest gets a place
+        for lst in lists:
+            fresh = [r for r in lst or [] if r["id"] not in seen]
+            if fresh and len(merged) < room and rank < PICKS_PER_SOURCE:
+                seen.add(fresh[0]["id"])
+                merged.append(fresh[0])
+    # newest first where a date is known; the rest keep their turn order
+    merged = sorted([r for r in merged if r.get("date")], key=lambda r: -r["date"]) + \
+        [r for r in merged if not r.get("date")]
+    return merged, len(jobs), len(failed)
+
+
+def _picks_build(searches, channels):
+    merged, sources, failed = _picks_account()
+    account = len(merged)
+    if len(merged) < PICKS_MAX and (searches or channels):     # skipped when the account fills the shelf
+        more, n, bad = _picks_fallback(searches, channels, PICKS_MAX - len(merged), {r["id"] for r in merged})
+        merged, sources, failed = merged + more, sources + n, failed + bad
+    log(f"picks: {len(merged)} videos ({account} from the account, {len(merged) - account} from picks.json), "
+        f"{failed} of {sources} sources failed")
+    return {"results": merged, "sources": sources, "failed": failed, "account": account}
+
+
+def _picks_refresh(key, searches, channels):
+    try:
+        payload = _picks_build(searches, channels)
+        with _picks_lock:
+            # nothing came back: keep what was there, and look again soon
+            if payload["results"] or _picks["key"] != key or not _picks["payload"]:
+                _picks.update(key=key, payload=payload)
+            _picks.update(at=time.time(), ttl=PICKS_TTL if payload["results"] else 60)
+    except Exception as e:
+        log(f"picks: {type(e).__name__}: {e}")
+    finally:
+        with _picks_lock:
+            _picks["building"] = False
+
+
+def picks_response():
+    empty = {"configured": False, "results": [], "sources": 0, "failed": 0, "account": 0, "cached": False}
+    try:
+        searches, channels, stamp = picks_config()
+        account = bool(CFG.cookies or CFG.browser_cookies)
+        if not (searches or channels or account) or not CFG.ytdlp:
+            return dict(empty, configured=bool(searches or channels))
+        key = (stamp, tuple(searches), tuple(channels), account)
+        with _picks_lock:
+            have = _picks["payload"] if _picks["key"] == key else None
+            fresh = have is not None and time.time() - _picks["at"] < _picks["ttl"]
+            start = not fresh and not _picks["building"]
+            if start:
+                _picks["building"] = True
+        if start and have is not None:      # show the older shelf now, rebuild behind it
+            threading.Thread(target=_picks_refresh, args=(key, searches, channels), daemon=True).start()
+        elif start:
+            _picks_refresh(key, searches, channels)
+        elif have is None:                  # another request is building the first one: wait for it
+            for _ in range(240):
+                time.sleep(0.25)
+                with _picks_lock:
+                    if not _picks["building"]:
+                        break
+        with _picks_lock:
+            payload = _picks["payload"] if _picks["key"] == key else None
+        if payload is None:
+            return dict(empty, configured=True)
+        out = []
+        for r in payload["results"]:        # resume points are added fresh, not cached
+            saved = POS.get(r["url"])
+            out.append(dict(r, position=saved.get("position", 0.0) if not r["live"] else 0.0))
+        return {"configured": True, "results": out, "sources": payload["sources"],
+                "failed": payload["failed"], "account": payload["account"], "cached": not start}
+    except Exception as e:                  # the shelf is optional: never an error
+        log(f"picks: {type(e).__name__}: {e}")
+        return empty
 
 
 # ------------------------------------------------------------- account feeds
@@ -2130,6 +2322,7 @@ class Controller:
                 "has_audio": run.has_audio if run else None,
                 "account": bool(CFG.cookies or CFG.browser_cookies),
                 "ytdlp": bool(CFG.ytdlp),
+                "picks": bool(CFG.ytdlp) and bool(CFG.cookies or CFG.browser_cookies or os.path.isfile(PICKS_FILE)),
                 "encoder": run.encoder if run else CFG.encoder,
                 "mjpeg": bool(run and run.mjpeg and not run.mjpeg.dead),
                 "rends": run.rends if run else [PRIMARY],
@@ -2646,6 +2839,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, feed_response(q.get("feed", [""])[0]))
             except SourceError as e:
                 self._json(e.code, e.as_json())
+        elif path == "/api/picks":
+            self._json(200, picks_response())
         elif path == "/api/ytchannels":
             try:
                 self._json(200, channels_response(q.get("q", [""])[0]))
@@ -2715,7 +2910,7 @@ class Handler(BaseHTTPRequestHandler):
                 f"position: {s['position']}\nduration: {s['duration']}\n"
                 f"decoding: {'on' if s['decoding'] else 'idle (starts when a viewer connects)'}\n"
                 f"viewers: {s['viewers']}\nencoder: {s['encoder']}\n"
-                "endpoints: /player /status.json /play /stop /api/library /api/ytsearch /api/ytfeed /api/ytchannels /api/ytchannel /api/twitch /api/twitch/live /api/twitch/games /api/twitch/search /api/twitch/followed /api/twitch/me /thumb /seg /frame.jpg /frames /audio /login\n"))
+                "endpoints: /player /status.json /play /stop /api/library /api/ytsearch /api/ytfeed /api/ytchannels /api/ytchannel /api/picks /api/twitch /api/twitch/live /api/twitch/games /api/twitch/search /api/twitch/followed /api/twitch/me /thumb /seg /frame.jpg /frames /audio /login\n"))
         else:
             self._send(404, "not found")
 

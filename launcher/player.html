@@ -1611,6 +1611,7 @@
   }
   function buildHome() {
     var n = home.node, S = home.secs = {};
+    S.picks = section(n, "Picked for you", function () { go("list", { title: "Picked for you", picks: true }); });
     S.now = section(n, "Now playing");
     S.cont = section(n, "Continue watching", function () { go("library", {}, { reset: true }); });
     S.followed = section(n, "Live from channels you follow", function () { go("twitch", {}, { reset: true }); });
@@ -1622,10 +1623,10 @@
     S.lib = section(n, "Library", function () { go("library", {}, { reset: true }); });
     S.links = section(n, "Recent links", function () { go("library", {}, { reset: true }); });
     S.ready = section(n, "Ready to play");
-    [S.now, S.cont, S.followed, S.rec, S.lib, S.links, S.ready].forEach(function (s) { s.root.classList.add("hidden"); });
+    [S.picks, S.now, S.cont, S.followed, S.rec, S.lib, S.links, S.ready].forEach(function (s) { s.root.classList.add("hidden"); });
   }
   function homeCheck() {                 // all blocks settled and nothing on screen: show the fallback
-    var S = home.secs, all = [S.now, S.cont, S.followed, S.rec, S.twlive, S.lib, S.links].concat(S.shelves);
+    var S = home.secs, all = [S.picks, S.now, S.cont, S.followed, S.rec, S.twlive, S.lib, S.links].concat(S.shelves);
     var busy = all.some(function (s) { return s.loading; }) || !home.libSeen;
     var shown = all.some(function (s) { return !s.root.classList.contains("hidden") && s.root.querySelector(".tile"); });
     if (shown || busy) { S.ready.root.classList.add("hidden"); return; }
@@ -1640,14 +1641,21 @@
   function refreshHome(force) {
     var S = home.secs;
     function want(sec, ttl) { return force ? !sec.loading : stale(sec, ttl); }
+    function recCheck() { if (home.picksAccount) S.rec.root.classList.add("hidden"); homeCheck(); }
+    // from picks.json on the server; no file or nothing found: the shelf stays hidden
+    if (state.picks === false) S.picks.root.classList.add("hidden");
+    else if (state.picks && want(S.picks, 600000)) fill(S.picks, { busy: "Loading your picks…", after: recCheck,
+      load: function () { return getJSON("/api/picks").then(function (d) { home.picksAccount = d.account > 0; return d; }); },
+      draw: drawVideos(null, 12) });
     if (want(S.twlive, 180000)) fill(S.twlive, { busy: "Loading Twitch…", after: homeCheck,
       load: function () { return getJSON("/api/twitch/live"); }, draw: drawStreams(8) });
     if (tw.me && tw.me.logged_in) {
       if (want(S.followed, 120000)) fill(S.followed, { busy: "Loading the channels you follow…", after: homeCheck,
         load: function () { return getJSON("/api/twitch/followed"); }, draw: drawStreams(8) });
     } else S.followed.root.classList.add("hidden");
-    if (state.account) {
-      if (want(S.rec, 600000)) fill(S.rec, { busy: "Loading your recommendations…", after: homeCheck,
+    if (home.picksAccount) S.rec.root.classList.add("hidden");      // the picks shelf already shows that feed
+    else if (state.account) {
+      if (want(S.rec, 600000)) fill(S.rec, { busy: "Loading your recommendations…", after: recCheck,
         load: function () { return getJSON("/api/ytfeed", { feed: "home" }); }, draw: drawVideos(null, 12) });
     } else S.rec.root.classList.add("hidden");
     SHELVES.forEach(function (s, i) { if (want(S.shelves[i], 900000)) fill(S.shelves[i], shelfLoader(s, 8)); });
@@ -1735,7 +1743,7 @@
   VIEWS.list = function (e) {            // everything on one shelf
     e.title = e.params.title;
     var sec = section(e.node, e.params.title);
-    fill(sec, { busy: "Loading " + e.params.title + "…", load: function () { return getJSON("/api/ytsearch", { q: e.params.q }); },
+    fill(sec, { busy: "Loading " + e.params.title + "…", load: function () { return e.params.picks ? getJSON("/api/picks") : getJSON("/api/ytsearch", { q: e.params.q }); },
                 draw: drawVideos(null, 60), empty: "Nothing came back for " + e.params.title + " just now.", fail: true });
   };
   function chanHead(e, o) {              // header of a channel or category page: picture, name, line under it, tabs
@@ -2075,7 +2083,7 @@
     else if (location.hash === "#youtube") go("yt", {}, { reset: true });
     // What is connected decides two more Home blocks: the owner's YouTube
     // recommendations and the Twitch channels he follows.
-    var st = getJSON("/status.json").then(function (s) { state.account = !!s.account; state.ytdlp = s.ytdlp !== false; })
+    var st = getJSON("/status.json").then(function (s) { state.account = !!s.account; state.ytdlp = s.ytdlp !== false; state.picks = !!s.picks; })
       .catch(function () { state.account = false; });
     await Promise.all([st, loadMe()]);
     refreshHome(false);

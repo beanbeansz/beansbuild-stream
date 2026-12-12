@@ -171,7 +171,7 @@ the bar (`Home › Twitch › Category › Channel`) jumps to any earlier page.
 Leaving the player returns to the page the video was picked from.
 
 - **Home** is never blank. In order, when they have content: Now playing,
-  Continue watching, Live from channels you follow (Twitch login), the
+  Picked for you (first, see below), Continue watching, Live from channels you follow (Twitch login), the
   YouTube account Home feed (with cookies), Live on Twitch, the public
   shelves Trending, Music, Gaming and News, the Library and saved links.
   If the account feed is off, empty or failing, the public shelves carry
@@ -184,6 +184,30 @@ Leaving the player returns to the page the video was picked from.
   on every tile open them.
 - **Twitch** shows the top categories and the top live streams; a
   category opens its live streams. No Twitch account is needed for this.
+
+### Picked for you
+
+The first shelf on Home, from `/api/picks`: up to 24 videos, built in this
+order and without repeats:
+
+1. the owner's YouTube Home feed (his real recommendations, needs the
+   cookies file), in YouTube's own order;
+2. the newest from his subscriptions (8 places are kept for them when the
+   Home feed alone could fill the shelf);
+3. `picks.json` next to `stream_server.py`, only for the places still open:
+   each search term and each channel takes turns, dated videos newest first.
+
+```json
+{"searches": ["Cybertruck", "Marvel Rivals"], "channels": ["@handle", "UC…"]}
+```
+
+When the account feeds fill the shelf, `picks.json` is not used. When the
+cookies are missing, stale or the feeds come back empty, the shelf is
+filled from `picks.json` alone. A source that fails is skipped. With no
+cookies and no `picks.json` the answer is an empty list and the player
+hides the shelf. The file is read on each use (no restart after an edit);
+the merged shelf is kept 10 minutes, and an older shelf is shown while a
+new one is built. Home shows the first 12; the shelf title opens all 24.
 
 ### Twitch data and login
 
@@ -265,6 +289,7 @@ All need the cookie (or `?k=<token>`) when `--token` is set; otherwise `401`.
 | `/api/library` | `{media, items: [{name, src, folder, size, mtime, position, duration, updated}], links: [{name, src, host, position, duration, live, updated}], link_support, now}` |
 | `/api/ytsearch?q=Q` | `{query, results: [{id, url, title, channel, duration, live, thumbnail, position}], cached}`. `duration` is `null` for live results; `position` is the saved resume point |
 | `/api/ytchannel?channel=C&tab=videos\|streams` | a YouTube channel's uploads or live streams. `C` is `@handle` or a `UC…` id (`c=` still works for other callers; the player's own `c` is its viewer id) |
+| `/api/picks` | the Picked for you shelf: `{configured, results: [video…], account, sources, failed, cached}`; `account` is how many came from the account feeds. Always `200` |
 | `/api/twitch/live` `?game=ID` | top live streams, or those of one category: `{source, streams: [{login, name, title, game, game_id, viewers, thumbnail, avatar, url}], game}` |
 | `/api/twitch/games` | top categories `{source, games: [{id, name, box}]}` |
 | `/api/twitch/search?q=Q` | Twitch channels, live ones with their stream |
