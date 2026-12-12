@@ -90,7 +90,9 @@ AUDIO_PREROLL = 0.25            # burst sent to a new audio client
 AUDIO_KEEP = 20.0               # seconds of PCM kept for late/polling clients
 SEG_KEEP = 30                   # segments kept on disk
 START_TIMEOUT = 20.0            # no first segment this long after ffmpeg started: the session is ended
-START_TIMEOUT_DIRECT = 10.0     # ... for a live link that can still be retried through yt-dlp's own downloader
+# ... for the first of the two ways into a live link, while the other is still untried.
+# yt-dlp gets longer: it resolves the page again before the first byte.
+START_TIMEOUT_FIRST = {"direct": 10.0, "yt-dlp": 15.0}
 STALL_TIMEOUT = 30.0            # live only: no new segment for this long mid-stream
 LIVE_IO_TIMEOUT = 15.0          # live links: a network read that hangs this long is an error, not a wait
 RESUME_REWIND = 2.0             # resume this much before the saved position
@@ -1882,7 +1884,13 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, quality="7
     return cmd
 
 
-_ingest_pref = {}       # source key -> "yt-dlp" once only the piped path delivered video for it
+_ingest_pref = {}       # live link -> the way in ("direct" / "yt-dlp") that last delivered video for it
+
+
+def is_twitch_live(key, plan):
+    host = (urllib.parse.urlsplit(key).hostname or "").lower() if is_url(key) else ""
+    return bool(plan.get("live")) and (str(plan.get("site") or "").lower().startswith("twitch")
+                                       or host == "twitch.tv" or host.endswith(".twitch.tv"))
 
 
 class Run:
@@ -1921,7 +1929,7 @@ class Run:
         self._scanner = None
         self.started = time.time()
         self.errtail = deque(maxlen=60)     # last lines ffmpeg (and yt-dlp, when it feeds) wrote to stderr
-        self.ingest = _ingest_pref.get(source, "direct")    # "direct": ffmpeg opens the source; "yt-dlp": yt-dlp downloads, ffmpeg reads the pipe
+        self.ingest = "direct"      # "direct": ffmpeg opens the source; "yt-dlp": yt-dlp downloads, ffmpeg reads the pipe
         self.stalled = None         # "start" / "stream": ended by the watchdog
         self.t_seg = None           # wall time the newest complete segment was seen
         # -- buffer-ahead (see ENC_AHEAD): the encoder runs ahead of the viewer
@@ -1944,7 +1952,7 @@ class Run:
             return
         fresh = plan["kind"] != "link" or time.time() - plan["resolved_at"] < 30
         code, err = self._attempts(plan)
-        if (code != 0 and not self.stopped and self.latest < 0 and not fresh and self.ingest == "direct"):
+        if (code != 0 and not self.stopped and self.latest < 0 and not fresh and not self.stalled):
             # the cached media URL has gone stale: resolve once more and retry
             log(f"session {self.sid}: cached link failed ({err}); resolving again")
             try:
@@ -1985,22 +1993,34 @@ class Run:
         if self._scanner is None:
             self._scanner = threading.Thread(target=self._scan_loop, daemon=True)
             self._scanner.start()
-        # A live page link with one HLS input can also be pulled by yt-dlp itself and
-        # piped in: the second try when ffmpeg's own HLS reader gets nothing out of it.
+        # A live page link with one HLS input can be read two ways: by ffmpeg's own HLS
+        # reader ("direct"), or by yt-dlp's downloader piped into ffmpeg ("yt-dlp").
+        # Whichever goes first, the other is the second try when no video comes out.
         can_pipe = bool(plan["kind"] == "link" and plan.get("live") and CFG.ytdlp and len(plan["inputs"]) == 1
                         and plan["inputs"][0].get("hls"))
+        first = "direct"
+        if can_pipe:
+            # Twitch's live CDN closes every segment read ffmpeg makes on its own (an
+            # endless "Will reconnect ... End of file"), so Twitch live starts with yt-dlp.
+            first = _ingest_pref.get(self.source) or ("yt-dlp" if is_twitch_live(self.source, plan) else "direct")
         live = self.live or (is_url(self.source) and not self.duration) or self.source is None
         code, err = 1, None
         for encoder, with_audio in variants:
             if self.stopped:
                 break
             self.encoder, self.has_audio = encoder, with_audio
-            code, err = self._run_once(plan, live, pipe=self.ingest == "yt-dlp",
-                                       limit=START_TIMEOUT_DIRECT if can_pipe and self.ingest == "direct" else START_TIMEOUT)
-            if self.stalled == "start" and can_pipe and self.ingest == "direct" and not self.stopped:
-                log(f"session {self.sid}: retrying with yt-dlp's downloader feeding ffmpeg")
-                self.ingest, self.stalled = "yt-dlp", None
-                code, err = self._run_once(plan, live, pipe=True, limit=START_TIMEOUT)
+            self.ingest = first
+            code, err = self._run_once(plan, live, pipe=first == "yt-dlp",
+                                       limit=START_TIMEOUT if not can_pipe else START_TIMEOUT_FIRST[first])
+            time.sleep(0.15)        # let the scanner catch up before judging
+            if can_pipe and self.latest < 0 and not self.stopped and (self.stalled == "start" or code != 0):
+                second = "direct" if first == "yt-dlp" else "yt-dlp"
+                if not self.stalled:
+                    self._log_tail(f"ffmpeg ({encoder}, audio={with_audio}, input {first}) failed with code {code}")
+                log(f"session {self.sid}: retrying with " + ("yt-dlp's downloader feeding ffmpeg" if second == "yt-dlp"
+                                                              else "ffmpeg reading the stream itself (input direct)"))
+                self.ingest, self.stalled = second, None
+                code, err = self._run_once(plan, live, pipe=second == "yt-dlp", limit=START_TIMEOUT)
             if self.stalled:
                 last = (err or "").strip().splitlines()[-1:] or ["ffmpeg printed nothing"]
                 waited = START_TIMEOUT if self.stalled == "start" else STALL_TIMEOUT
@@ -2058,8 +2078,6 @@ class Run:
             else:
                 if noted != "first":
                     noted = "first"
-                    if self.ingest == "yt-dlp":
-                        _ingest_pref[self.source] = "yt-dlp"     # restarts of this stream go straight there
                     tail = self._tail(4)
                     log(f"session {self.sid}: first segment {now - t0:.1f}s after ffmpeg started "
                         f"({self.encoder}, input {self.ingest})"
@@ -2182,6 +2200,8 @@ class Run:
                 with self.cond:
                     self.segs[idx] = (path, self.frames, nframes)
                     self.frames += nframes
+                    if self.latest < 0 and self.plan and self.plan.get("kind") == "link" and self.plan.get("live"):
+                        _ingest_pref[self.source] = self.ingest  # restarts of this stream go straight to what worked
                     self.latest = max(self.latest, idx)
                     self.t_seg = time.time()
                     old = [i for i in self.segs if i < self.latest - self.seg_keep]
