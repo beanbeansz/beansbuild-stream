@@ -16,11 +16,15 @@ Endpoints (all but /login need the token when --token is set):
   /login?k=TOKEN        set the auth cookie, redirect to /player
   /player               the player page (library + full-screen player)
   /status.json          session, state, source, position, duration, viewers ...
-  /play?src=S&t=SEC     restart the session at source S, position SEC. S is a
+  /play?src=S&t=SEC     (needs the X-BB-Req: 1 header, or k=TOKEN in the URL)
+                        restart the session at source S, position SEC. S is a
                         library title, a direct media URL, or a page link
                         (YouTube, Twitch, Vimeo ...) resolved with yt-dlp
-  /stop?t=SEC           pause: stop decoding now and remember the position
+  /stop?t=SEC           (same header rule) pause: stop decoding now and
+                        remember the position
   /api/library          JSON list of the --media folder
+  /api/twitch?c=NAME    a Twitch channel: live state and past broadcasts
+                        (channel=NAME also works; the player uses that)
   /thumb?src=S          JPEG poster for a library title
   /seg?i=N&s=SESSION    H.264 segment N (long-polls ~2 s for the next one)
   /audio                PCM stream (chunked), or /audio?poll=1 for polling
@@ -63,6 +67,10 @@ POSITIONS_FILE = os.path.join(HERE, "positions.json")
 THUMB_DIR = os.path.join(HERE, ".thumbs")
 
 WIDTH, HEIGHT = 1280, 720
+# Quality ladder. The player starts low in Auto and climbs while the
+# connection keeps up; a pinned quality stays where the viewer put it.
+PROFILES = {"480": (854, 480, "1800k"), "720": (1280, 720, "4M"), "1080": (1920, 1080, "8M")}
+PROFILE_ORDER = ["480", "720", "1080"]
 AUDIO_RATE = 22050
 BPS = AUDIO_RATE * 2            # PCM bytes per second (s16le mono)
 IDLE_GRACE = 15.0               # stop decoding this long after the last viewer
@@ -73,9 +81,19 @@ AUDIO_KEEP = 20.0               # seconds of PCM kept for late/polling clients
 SEG_KEEP = 30                   # segments kept on disk
 RESUME_REWIND = 2.0             # resume this much before the saved position
 SAVE_EVERY = 5.0
+# Buffer-ahead playback (files and VOD links, when the player asks with buf=1):
+ENC_AHEAD = 10                  # hold the encoder this many segments past the newest one fetched
+ENC_RESUME = 7                  # ... and let it run again below this
+BUF_SEG_KEEP = 90               # segments kept on disk for a buffered session
+# Renditions (when the player asks with rends=...): height -> (width, height, bitrate x --bitrate).
+# 720 is the primary one: its files are seg%06d.264 and everything else is measured on it.
+RENDS = {480: (854, 480, 0.4), 720: (1280, 720, 1.0), 1080: (1920, 1080, 2.0)}
+PRIMARY = 720
+END_SLACK = 5.0                 # a clean ffmpeg exit this close to the end (seconds) ...
+END_FRACTION = 0.98             # ... or this far through, means the title is finished
 VIDEO_EXT = {".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".ts", ".m2ts",
              ".mpg", ".mpeg", ".wmv", ".flv", ".3gp", ".ogv"}
-EXPOSED = "X-Session, X-Seg-Latest, X-Seg-Start, X-Seg-Frames, X-Stream-State, X-Audio-T, X-Audio-Next, X-Frame-T"
+EXPOSED = "X-Session, X-Seg-Latest, X-Seg-Start, X-Seg-Frames, X-Seg-Video, X-Seg-Rend, X-Stream-State, X-Audio-T, X-Audio-Next, X-Frame-T"
 
 
 class Config:
@@ -85,10 +103,13 @@ class Config:
     media = None
     default_source = None       # canonical key of the CLI SOURCE (None = test pattern)
     loop = False
+    buffer = True               # allow buffer-ahead sessions (--no-buffer turns it off)
     bitrate = "4M"
     origins = ()
     encoder = "libx264"
     ytdlp = None                # path of the yt-dlp binary, None when missing
+    cookies = None              # owner's YouTube cookies file, None = public mode only
+    browser_cookies = None      # browser profile to read the owner's login from (e.g. "chrome")
     hls_picky = False           # ffmpeg knows -extension_picky (7.1+)
 
 
@@ -172,18 +193,18 @@ _probe_lock = threading.Lock()
 def probe(key):
     """Duration and stream presence via `ffmpeg -i` (no ffprobe needed)."""
     if key is None:
-        return {"duration": None, "audio": True, "video": True}
+        return {"duration": None, "audio": True, "video": True, "fps": None}
     ck = key
     if not is_url(key):
         try:
             st = os.stat(key)
         except OSError:
-            return {"duration": None, "audio": None, "video": None}
+            return {"duration": None, "audio": None, "video": None, "fps": None}
         ck = (key, st.st_mtime_ns, st.st_size)
     with _probe_lock:
         if ck in _probe_cache:
             return _probe_cache[ck]
-    info = {"duration": None, "audio": None, "video": None}
+    info = {"duration": None, "audio": None, "video": None, "fps": None}
     try:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", key],
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20)
@@ -196,9 +217,100 @@ def probe(key):
     if "Stream #" in out:
         info["audio"] = bool(re.search(r"Stream #[^\n]*: Audio:", out))
         info["video"] = bool(re.search(r"Stream #[^\n]*: Video:", out))
+        v = re.search(r"Stream #[^\n]*: Video:[^\n]*", out)     # first video stream = the one mapped
+        hm = v and re.search(r"[ ,](\d{2,5})x(\d{2,5})[ ,\[]", v.group(0))
+        if hm:
+            info["height"] = int(hm.group(2))
+        m = v and (re.search(r"([\d.]+)k? fps", v.group(0)) or re.search(r"([\d.]+)k? tbr", v.group(0)))
+        if m:
+            try:
+                info["fps"] = float(m.group(1)) * (1000 if m.group(0).split()[0].endswith("k") else 1)
+            except ValueError:
+                pass
     with _probe_lock:
         _probe_cache[ck] = info
     return info
+
+
+MAX_FPS = 30
+
+
+def output_fps(src_fps):
+    """Output frame rate for a source rate: the source's own rate as a whole
+    number, at most 30. Faster sources are halved (60 -> 30, 50 -> 25) so the
+    frames that remain are evenly spaced. Unknown or odd rates use --fps."""
+    try:
+        f = float(src_fps)
+    except (TypeError, ValueError):
+        return CFG.fps
+    if not 5 <= f <= 240:
+        return CFG.fps
+    while f > MAX_FPS + 0.5:
+        f = f / 2 if f <= 2 * MAX_FPS + 1 else MAX_FPS
+    return max(1, min(MAX_FPS, int(round(f))))
+
+
+def session_fps(key):
+    """Frame rate for a new session, from what is already known about the
+    source. Never resolves a link and never probes a URL: it runs with the
+    controller lock held. Controller.play() has looked both up beforehand."""
+    if key is None:
+        return CFG.fps              # the test pattern stays at --fps
+    if is_url(key):
+        ent = _links.get(key)
+        if ent:
+            return output_fps(ent.get("fps"))
+        with _probe_lock:
+            info = _probe_cache.get(key)
+        return output_fps(info.get("fps") if info else None)
+    return output_fps(probe(key).get("fps"))
+
+
+def session_rends(key, want):
+    """Renditions a new session encodes: those the player asked for that make
+    sense for the source. 720 is always there; 1080 only when the source is
+    known to be about that tall (never upscaled). Uses cached facts only."""
+    want = {h for h in (want or ()) if h in RENDS}
+    if len(want | {PRIMARY}) < 2:
+        return [PRIMARY]
+    if key is None:
+        src_h = HEIGHT
+    elif is_url(key):
+        ent = _links.get(key)
+        with _probe_lock:
+            info = _probe_cache.get(key)
+        src_h = (ent or {}).get("height") or (info or {}).get("height")
+    else:
+        src_h = probe(key).get("height")
+    if not src_h or src_h < 900:
+        want.discard(1080)
+    return sorted(want | {PRIMARY})
+
+
+def scale_rate(rate, k):
+    m = re.match(r"^(\d+(?:\.\d+)?)([kKmM]?)$", rate)
+    return f"{float(m.group(1)) * k:g}{m.group(2)}" if m else rate
+
+
+def rend_path(segdir, h, idx):
+    return os.path.join(segdir, "seg%06d.264" % idx if h == PRIMARY else "r%d_%06d.264" % (h, idx))
+
+
+def session_buffered(key):
+    """May this source be encoded faster than real time and buffered by the
+    player? Only when it has a known length: files, VOD links, direct file
+    URLs. Live streams, the test pattern and --loop keep the real-time path.
+    Uses what is already known, like session_fps()."""
+    if key is None or CFG.loop or not CFG.buffer:
+        return False
+    if is_url(key):
+        ent = _links.get(key)
+        if ent:
+            return bool(ent.get("duration")) and not ent.get("live")
+        with _probe_lock:
+            info = _probe_cache.get(key)
+        return bool(info and info.get("duration"))
+    return bool(probe(key).get("duration"))
 
 
 def cached_duration(path):
@@ -297,9 +409,20 @@ def _sniff_direct(url):
         return False
 
 
+def _cookie_args():
+    """The owner's login, when he has connected it: a cookies file wins,
+    otherwise yt-dlp reads the login straight out of his browser profile.
+    Without either, everything stays public."""
+    if CFG.cookies:
+        return ["--cookies", CFG.cookies]
+    if CFG.browser_cookies:
+        return ["--cookies-from-browser", CFG.browser_cookies]
+    return []
+
+
 def _run_ytdlp(url):
     cmd = [CFG.ytdlp, "--ignore-config", "--no-playlist", "--no-warnings", "--no-progress",
-           "-J", "-f", YTDLP_FORMAT, "--", url]   # --ignore-config: no cookies, no logins, ever
+           "-J", "-f", YTDLP_FORMAT] + _cookie_args() + ["--", url]
     try:
         r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, timeout=60)
@@ -353,7 +476,8 @@ def _run_ytdlp(url):
     return {"kind": "link", "title": (info.get("title") or "").strip() or None,
             "duration": float(dur) if dur and not live else None, "live": live,
             "audio": has_audio, "inputs": inputs, "site": info.get("extractor_key"),
-            "height": video.get("height"), "resolved_at": time.time()}
+            "height": video.get("height"), "fps": video.get("fps"), "resolved_at": time.time(),
+            "thumb": info.get("thumbnail") if is_url(info.get("thumbnail")) else None}   # poster for the tile
 
 
 def resolve_link(url, force=False):
@@ -365,7 +489,8 @@ def resolve_link(url, force=False):
         ent = _run_ytdlp(url)
         _links[url] = ent
         log(f"link resolved: {ent['site']} {ent['title']!r} "
-            f"{'live' if ent['live'] else ent['duration']} {ent['height']}p inputs={len(ent['inputs'])}")
+            f"{'live' if ent['live'] else ent['duration']} {ent['height']}p {ent.get('fps')} fps "
+            f"inputs={len(ent['inputs'])}")
         return ent
 
 
@@ -397,15 +522,54 @@ def source_plan(key, force=False):
 # ---------------------------------------------------------------- YouTube search
 
 YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
-SEARCH_MAX = 20                 # results returned
+SEARCH_MAX = 30                 # results returned
 SEARCH_TTL = 300                # identical queries are answered from memory this long
 _searches = {}                  # normalised query -> (time, results)
 _search_lock = threading.Lock()
 
 
+def _yt_results(info, limit):
+    """Flat yt-dlp entries -> result tiles. Videos only (no channels,
+    playlists or upcoming premieres); shelf entries are unwrapped one level."""
+    raw = (info.get("entries") or []) if isinstance(info, dict) else []
+    flat = []
+    for e in raw:
+        if isinstance(e, dict) and isinstance(e.get("entries"), list) \
+                and not YT_ID.match(str(e.get("id") or "")):
+            flat.extend(x for x in e["entries"] if isinstance(x, dict))
+        elif isinstance(e, dict):
+            flat.append(e)
+    results, seen = [], set()
+    for e in flat:
+        vid, url = str(e.get("id") or ""), str(e.get("url") or e.get("webpage_url") or "")
+        # videos only: channels and playlists have other id shapes / URLs
+        if not YT_ID.match(vid) or e.get("ie_key", "Youtube") != "Youtube" or vid in seen:
+            continue
+        if any(x in url for x in ("/playlist", "/channel/", "/@", "/c/", "/user/")):
+            continue
+        status = e.get("live_status")
+        if status == "is_upcoming":         # a scheduled premiere: nothing to play yet
+            continue
+        live = bool(e.get("is_live")) or status == "is_live" or e.get("concurrent_view_count") is not None
+        dur = e.get("duration")
+        seen.add(vid)
+        results.append({
+            "id": vid, "url": "https://www.youtube.com/watch?v=" + vid,
+            "title": (e.get("title") or "").strip() or vid,
+            "channel": e.get("channel") or e.get("uploader") or "",
+            "channel_id": e.get("channel_id") or e.get("uploader_id") or "",
+            "duration": float(dur) if isinstance(dur, (int, float)) and dur > 0 and not live else None,
+            "live": live,
+            "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+        })
+        if len(results) >= limit:
+            break
+    return results
+
+
 def yt_search(query):
-    """Public YouTube search through yt-dlp's flat playlist mode. Videos only:
-    no sign-in, no cookies, nothing from anybody's Google account."""
+    """YouTube search through yt-dlp's flat playlist mode. Uses the owner's
+    cookies when he has supplied them; public results otherwise."""
     q = " ".join((query or "").split())[:200]
     if not q:
         raise SourceError(400, "Type something to search for.", code="bad_query")
@@ -418,7 +582,7 @@ def yt_search(query):
         if hit and time.time() - hit[0] < SEARCH_TTL:
             return q, hit[1], True
         cmd = [CFG.ytdlp, "--ignore-config", "--no-warnings", "--no-progress", "--flat-playlist",
-               "-J", "--", f"ytsearch{SEARCH_MAX + 10}:{q}"]    # extra: some entries get filtered out
+               "-J"] + _cookie_args() + ["--", f"ytsearch{SEARCH_MAX + 10}:{q}"]    # extra: some entries get filtered out
         try:
             r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, timeout=45)
@@ -434,32 +598,7 @@ def yt_search(query):
             info = json.loads(r.stdout)
         except ValueError:
             raise SourceError(502, "The search failed: yt-dlp returned no results data.", code="search_failed")
-        results, seen = [], set()
-        for e in (info.get("entries") or []) if isinstance(info, dict) else []:
-            if not isinstance(e, dict):
-                continue
-            vid, url = str(e.get("id") or ""), str(e.get("url") or e.get("webpage_url") or "")
-            # videos only: channels and playlists have other id shapes / URLs
-            if not YT_ID.match(vid) or e.get("ie_key", "Youtube") != "Youtube" or vid in seen:
-                continue
-            if any(x in url for x in ("/playlist", "/channel/", "/@", "/c/", "/user/")):
-                continue
-            status = e.get("live_status")
-            if status == "is_upcoming":         # a scheduled premiere: nothing to play yet
-                continue
-            live = bool(e.get("is_live")) or status == "is_live" or e.get("concurrent_view_count") is not None
-            dur = e.get("duration")
-            seen.add(vid)
-            results.append({
-                "id": vid, "url": "https://www.youtube.com/watch?v=" + vid,
-                "title": (e.get("title") or "").strip() or vid,
-                "channel": e.get("channel") or e.get("uploader") or "",
-                "duration": float(dur) if isinstance(dur, (int, float)) and dur > 0 and not live else None,
-                "live": live,
-                "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
-            })
-            if len(results) >= SEARCH_MAX:
-                break
+        results = _yt_results(info, SEARCH_MAX)
         if len(_searches) >= 40:
             for k in sorted(_searches, key=lambda k: _searches[k][0])[:10]:
                 del _searches[k]
@@ -476,6 +615,342 @@ def search_response(query):
         saved = POS.get(r["url"])
         out.append(dict(r, position=saved.get("position", 0.0) if not r["live"] else 0.0))
     return {"query": q, "results": out, "cached": cached}
+
+
+# ------------------------------------------------------------- channels
+_CHAN_TTL = 300
+_channels_cache = {}            # ("search"|"page", key) -> (time, payload)
+_CHAN_ID = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
+_CHAN_HANDLE = re.compile(r"^@[A-Za-z0-9_.\-]{2,60}$")
+_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+       "(KHTML, like Gecko) Version/17.4 Safari/605.1.15")
+
+
+def _node_text(node):
+    if not node:
+        return ""
+    if node.get("simpleText"):
+        return node["simpleText"]
+    return "".join(r.get("text", "") for r in node.get("runs", []))
+
+
+def yt_channels(query):
+    """Channel search: YouTube's own results page with the channels filter,
+    parsed from its embedded data. yt-dlp cannot search channels."""
+    q = " ".join((query or "").split())[:200]
+    if not q:
+        raise SourceError(400, "Type something to search for.", code="bad_query")
+    key = ("search", q.lower())
+    hit = _channels_cache.get(key)
+    if hit and time.time() - hit[0] < _CHAN_TTL:
+        return q, hit[1], True
+    url = ("https://www.youtube.com/results?search_query=" +
+           urllib.parse.quote_plus(q) + "&sp=EgIQAg%3D%3D")
+    req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"})
+    try:
+        html = urllib.request.urlopen(req, timeout=20).read().decode("utf-8", "replace")
+    except Exception as e:
+        raise SourceError(502, f"Channel search failed: {e}", code="search_failed")
+    m = re.search(r"var ytInitialData = (\{.*?\});</script>", html, re.S)
+    if not m:
+        raise SourceError(502, "Channel search failed: YouTube returned an unexpected page.", code="search_failed")
+    try:
+        data = json.loads(m.group(1))
+    except ValueError:
+        raise SourceError(502, "Channel search failed: could not read YouTube's answer.", code="search_failed")
+    found, seen = [], set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            c = o.get("channelRenderer")
+            if c:
+                cid = c.get("channelId")
+                if cid and cid not in seen:
+                    seen.add(cid)
+                    thumbs = (c.get("thumbnail") or {}).get("thumbnails") or []
+                    avatar = thumbs[-1].get("url") if thumbs else None
+                    if avatar and avatar.startswith("//"):
+                        avatar = "https:" + avatar
+                    # Current layout: the handle rides in the nav endpoint,
+                    # subscriberCountText actually holds the handle too, and
+                    # the real count is the videoCountText accessibility label.
+                    handle = ""
+                    canon = ((c.get("navigationEndpoint") or {}).get("browseEndpoint") or {}).get("canonicalBaseUrl") or ""
+                    if canon.startswith("/@"):
+                        handle = canon[1:]
+                    if not handle:
+                        t = _node_text(c.get("subscriberCountText"))
+                        if t.startswith("@"):
+                            handle = t
+                    subs = ""
+                    label = (((c.get("videoCountText") or {}).get("accessibility") or {}).get("accessibilityData") or {}).get("label") or ""
+                    if "subscriber" in label:
+                        subs = label.replace(" million", "M").replace(" thousand", "K")
+                    found.append({"id": cid, "name": _node_text(c.get("title")),
+                                  "handle": handle, "subs": subs, "avatar": avatar})
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(data)
+    found = found[:12]
+    if found:
+        _channels_cache[key] = (time.time(), found)
+    log(f"youtube channel search {q!r}: {len(found)} channels")
+    return q, found, False
+
+
+def channels_response(query):
+    q, chans, cached = yt_channels(query)
+    return {"query": q, "channels": chans, "cached": cached}
+
+
+def yt_channel(cid, tab):
+    """One channel's videos or live streams, through yt-dlp flat mode."""
+    tab = tab if tab in ("videos", "streams") else "videos"
+    cid = (cid or "").strip()
+    if _CHAN_ID.match(cid):
+        base = f"https://www.youtube.com/channel/{cid}"
+    elif _CHAN_HANDLE.match(cid):
+        base = f"https://www.youtube.com/{cid}"
+    else:
+        raise SourceError(400, "That is not a channel I can open.", code="bad_channel")
+    if not CFG.ytdlp:
+        raise SourceError(503, "Link support is unavailable: yt-dlp is not installed on the server.",
+                          code="no_ytdlp")
+    key = ("page", cid + "/" + tab)
+    hit = _channels_cache.get(key)
+    if hit and time.time() - hit[0] < _CHAN_TTL:
+        return hit[1], True
+    cmd = [CFG.ytdlp, "--ignore-config", "--no-warnings", "--no-progress", "--flat-playlist",
+           "--playlist-end", "60", "-J"] + _cookie_args() + ["--", f"{base}/{tab}"]
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=45)
+    except subprocess.TimeoutExpired:
+        raise SourceError(504, "The channel took too long to answer. Try again.", code="feed_failed")
+    except OSError as e:
+        raise SourceError(503, f"Link support is unavailable: yt-dlp could not be run ({e}).", code="no_ytdlp")
+    if r.returncode != 0:
+        lines = [l for l in r.stderr.decode("utf-8", "replace").splitlines() if l.strip()]
+        msg = re.sub(r"^ERROR:\s*", "", lines[-1]) if lines else "yt-dlp failed"
+        raise SourceError(502, "The channel could not be loaded: " + msg[:300], code="feed_failed")
+    try:
+        info = json.loads(r.stdout)
+    except ValueError:
+        raise SourceError(502, "The channel could not be loaded: no data came back.", code="feed_failed")
+    results = _yt_results(info, SEARCH_MAX)
+    payload = {"id": info.get("channel_id") or cid,
+               "name": info.get("uploader") or info.get("channel") or "",
+               "results": results}
+    if results:
+        _channels_cache[key] = (time.time(), payload)
+    log(f"youtube channel {cid} {tab}: {len(results)} videos")
+    return payload, False
+
+
+def channel_response(cid, tab):
+    payload, cached = yt_channel(cid, tab)
+    out = []
+    for r in payload["results"]:
+        saved = POS.get(r["url"])
+        out.append(dict(r, position=saved.get("position", 0.0) if not r["live"] else 0.0))
+    return {"channel": {"id": payload["id"], "name": payload["name"]},
+            "results": out, "cached": cached}
+
+
+# ------------------------------------------------------------- account feeds
+# The owner's own YouTube, through his cookies file. Without the file the
+# player gets a plain account_off answer instead of an error pile.
+FEEDS = {
+    "home": ("Home", "https://www.youtube.com/"),
+    "subscriptions": ("Subscriptions", "https://www.youtube.com/feed/subscriptions"),
+    "history": ("History", "https://www.youtube.com/feed/history"),
+    "watchlater": ("Watch Later", "https://www.youtube.com/playlist?list=WL"),
+    "liked": ("Liked", "https://www.youtube.com/playlist?list=LL"),
+}
+FEED_MAX = 30
+FEED_TTL = 300
+_feeds = {}                         # feed name -> (time, results)
+_feeds_lock = threading.Lock()
+
+
+def yt_feed(feed):
+    if feed not in FEEDS:
+        raise SourceError(400, "Unknown feed.", code="bad_feed")
+    label, url = FEEDS[feed]
+    if not CFG.ytdlp:
+        raise SourceError(503, "Link support is unavailable: yt-dlp is not installed on the server. "
+                               "Library titles and direct video URLs still work.", code="no_ytdlp")
+    if not CFG.cookies and not CFG.browser_cookies:
+        raise SourceError(403, "Your YouTube account is not connected yet. It takes one small "
+                               "step on the Mac: ask Beans to finish the setup.",
+                          code="account_off")
+    with _feeds_lock:               # one feed fetch at a time; a repeat waits and hits the cache
+        hit = _feeds.get(feed)
+        if hit and time.time() - hit[0] < FEED_TTL:
+            return label, hit[1], True
+        cmd = [CFG.ytdlp, "--ignore-config", "--no-warnings", "--no-progress", "--flat-playlist",
+               "-J", "--playlist-end", str(FEED_MAX + 10)] + _cookie_args() + ["--", url]
+        try:
+            r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=60)
+        except subprocess.TimeoutExpired:
+            raise SourceError(504, "YouTube took too long to answer. Try again.", code="feed_failed")
+        except OSError as e:
+            raise SourceError(503, f"Link support is unavailable: yt-dlp could not be run ({e}).",
+                              code="no_ytdlp")
+        if r.returncode != 0:
+            lines = [l for l in r.stderr.decode("utf-8", "replace").splitlines() if l.strip()]
+            msg = re.sub(r"^ERROR:\s*", "", lines[-1]) if lines else "yt-dlp failed"
+            low = msg.lower()
+            if "sign in" in low or "login" in low or "cookies" in low or "account" in low:
+                raise SourceError(403, "YouTube did not accept the saved login. Fresh cookies are "
+                                       "needed: ask Beans to renew them.", code="account_expired")
+            raise SourceError(502, "The feed failed: " + msg[:300], code="feed_failed")
+        try:
+            info = json.loads(r.stdout)
+        except ValueError:
+            raise SourceError(502, "The feed failed: yt-dlp returned no results data.", code="feed_failed")
+        results = _yt_results(info, FEED_MAX)
+        if results:
+            _feeds[feed] = (time.time(), results)
+        log(f"youtube feed {feed}: {len(results)} videos")
+        return label, results, False
+
+
+def feed_response(feed):
+    label, results, cached = yt_feed(feed)
+    out = []
+    for r in results:               # resume points are added fresh, not cached
+        saved = POS.get(r["url"])
+        out.append(dict(r, position=saved.get("position", 0.0) if not r["live"] else 0.0))
+    return {"feed": feed, "label": label, "results": out, "cached": cached}
+# ---------------------------------------------------------------- Twitch channels
+
+TW_NAME = re.compile(r"^[A-Za-z0-9_]{2,25}$")
+TW_MAX = 30                     # past broadcasts returned
+TW_TTL = 300                    # a channel is answered from memory this long
+_twitch = {}                    # channel login -> (time, feed dict or SourceError)
+_twitch_lock = threading.Lock()
+
+
+def _tw_ytdlp(args, timeout=45):
+    """One yt-dlp metadata call. Returns (info or None, error text or None)."""
+    cmd = [CFG.ytdlp, "--ignore-config", "--no-warnings", "--no-progress", "-J"] + args   # no cookies, no logins
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None, "timed out"
+    except OSError as e:
+        return None, f"yt-dlp could not be run ({e})"
+    if r.returncode != 0:
+        lines = [l for l in r.stderr.decode("utf-8", "replace").splitlines() if l.strip()]
+        return None, (re.sub(r"^ERROR:\s*", "", lines[-1]) if lines else "yt-dlp failed")[:300]
+    try:
+        info = json.loads(r.stdout)
+    except ValueError:
+        return None, "yt-dlp returned no data"
+    return (info, None) if isinstance(info, dict) else (None, "yt-dlp returned no data")
+
+
+def _tw_thumb(url):
+    if not is_url(url):
+        return None
+    return re.sub(r"%?\{width\}", "640", re.sub(r"%?\{height\}", "360", url))
+
+
+def twitch_channel(name):
+    """A Twitch channel's live state and past broadcasts, through yt-dlp.
+    Public data only. Returns (feed, cached)."""
+    c = (name or "").strip()
+    c = re.sub(r"^(?:https?://)?(?:(?:www|m|go)\.)?twitch\.tv/", "", c, flags=re.I)
+    c = c.lstrip("@").split("/")[0].split("?")[0].strip().lower()
+    if not c:
+        raise SourceError(400, "Type a Twitch channel name.", code="bad_channel")
+    if not TW_NAME.match(c):
+        raise SourceError(404, "That is not a Twitch channel name. Use the name from the channel's "
+                               "address (letters, numbers and underscores).", code="no_channel")
+    if not CFG.ytdlp:
+        raise SourceError(503, "Link support is unavailable: yt-dlp is not installed on the server. "
+                               "Library titles and direct video URLs still work.", code="no_ytdlp")
+    missing = SourceError(404, f"No Twitch channel named “{c}” was found.", code="no_channel")
+    with _twitch_lock:              # one channel at a time; a repeat waits and hits the cache
+        hit = _twitch.get(c)
+        if hit and time.time() - hit[0] < TW_TTL:
+            if isinstance(hit[1], SourceError):
+                raise hit[1]
+            return hit[1], True
+        page = f"https://www.twitch.tv/{c}"
+        out = {}
+
+        def ask(key, args):
+            out[key] = _tw_ytdlp(args)
+        calls = [threading.Thread(target=ask, daemon=True, args=("vods", [
+                     "--flat-playlist", "--playlist-end", str(TW_MAX), "--",
+                     page + "/videos?filter=archives&sort=time"])),
+                 threading.Thread(target=ask, daemon=True, args=("live", ["--no-playlist", "--", page]))]
+        for t in calls:
+            t.start()
+        for t in calls:
+            t.join()
+        (vods, vods_err), (live, live_err) = out["vods"], out["live"]
+        gone = lambda e: bool(e) and ("not found" in e.lower() or "does not exist" in e.lower())
+        if gone(vods_err) or gone(live_err):
+            _twitch[c] = (time.time(), missing)
+            log(f"twitch {c}: no such channel")
+            raise missing
+        offline = bool(live_err) and "not currently live" in live_err.lower()
+        if vods is None and live is None and not offline:
+            raise SourceError(502, "Twitch could not be reached: " + (vods_err or live_err or "unknown error"),
+                              code="twitch_failed")
+        videos, seen = [], set()
+        for e in (vods or {}).get("entries") or []:
+            if not isinstance(e, dict):
+                continue
+            m = re.match(r"^https://www\.twitch\.tv/videos/(\d+)$", str(e.get("url") or ""))
+            if not m or m.group(1) in seen:
+                continue
+            seen.add(m.group(1))
+            dur = e.get("duration")
+            videos.append({"id": m.group(1), "url": m.group(0),
+                           "title": (e.get("title") or "").strip() or "Past broadcast",
+                           "duration": float(dur) if isinstance(dur, (int, float)) and dur > 0 else None,
+                           "thumbnail": _tw_thumb(e.get("thumbnail"))})
+            if len(videos) >= TW_MAX:
+                break
+        feed = {"channel": c, "name": c, "url": page, "live": live is not None, "stream": None, "videos": videos,
+                # what could not be read this time, if anything (the rest is still shown)
+                "live_checked": live is not None or offline, "videos_checked": vods is not None}
+        if live is not None:
+            thumbs = [t.get("url") for t in live.get("thumbnails") or [] if isinstance(t, dict)]
+            viewers = live.get("concurrent_view_count")
+            if viewers is None:
+                viewers = live.get("view_count")
+            feed["name"] = live.get("uploader") or c
+            feed["stream"] = {"url": page,
+                              "title": (live.get("description") or "").strip() or f"{feed['name']} is live",
+                              "viewers": viewers if isinstance(viewers, int) else None,
+                              "thumbnail": _tw_thumb(live.get("thumbnail") or (thumbs[-1] if thumbs else None))}
+        if len(_twitch) >= 40:
+            for k in sorted(_twitch, key=lambda k: _twitch[k][0])[:10]:
+                del _twitch[k]
+        if feed["live_checked"] and feed["videos_checked"]:     # a partial answer is asked again next time
+            _twitch[c] = (time.time(), feed)
+        log(f"twitch {c}: {'live' if feed['live'] else 'offline' if offline else 'live state unknown'}, "
+            f"{len(videos)} past broadcasts" + ("" if vods is not None else f" (list failed: {vods_err})"))
+        return feed, False
+
+
+def twitch_response(name):
+    feed, cached = twitch_channel(name)
+    videos = []
+    for v in feed["videos"]:        # resume points are added fresh, not cached
+        videos.append(dict(v, position=POS.get(v["url"]).get("position", 0.0)))
+    return dict(feed, videos=videos, cached=cached)
 
 
 # ---------------------------------------------------------------- positions
@@ -516,6 +991,8 @@ class Positions:
             if link and link.get("title"):
                 e["title"] = link["title"]
                 e["live"] = bool(link.get("live"))
+            if link and link.get("thumb"):
+                e["thumb"] = link["thumb"]
             e["position"] = round(max(0.0, float(position)), 2)
             if duration:
                 e["duration"] = round(float(duration), 2)
@@ -553,8 +1030,13 @@ def detect_encoder():
     return "libx264"
 
 
-def build_cmd(source, offset, segdir, encoder, with_audio, plan=None):
-    fps = CFG.fps
+def build_cmd(source, offset, segdir, encoder, with_audio, plan=None, quality="720", fps=None, live=False, pace=True,
+              rends=None):
+    fps = fps or CFG.fps
+    re_flag = ["-re"] if pace else []       # buffered sessions read as fast as they can encode
+    qw, qh, qbr = PROFILES.get(quality, PROFILES["720"])
+    if quality == "720":
+        qbr = CFG.bitrate           # the --bitrate flag still tunes the default rung
     cmd = ["ffmpeg", "-v", "error", "-nostdin"]
     amap = "0:a:0"
     if plan and plan["kind"] == "link":
@@ -570,13 +1052,13 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None):
                 cmd += ["-extension_picky", "0"]     # sites serve HLS parts without .ts names
             if offset > 0:
                 cmd += ["-ss", f"{offset:.3f}"]
-            cmd += ["-re", "-i", inp["url"]]
+            cmd += re_flag + ["-i", inp["url"]]
         if len(plan["inputs"]) > 1:
             amap = "1:a:0"
     elif source is None:
         # one lavfi input carrying both streams: a counter picture and a tone
         # that beeps once a second, which makes A/V sync easy to judge
-        graph = (f"testsrc2=size={WIDTH}x{HEIGHT}:rate={fps}[out0];"
+        graph = (f"testsrc2=size={qw}x{qh}:rate={fps}[out0];"
                  "sine=frequency=440:beep_factor=4:sample_rate=44100,volume=0.25[out1]")
         cmd += ["-re", "-f", "lavfi", "-i", graph]
     else:
@@ -586,24 +1068,45 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None):
             cmd += ["-stream_loop", "-1"]
         if offset > 0:
             cmd += ["-ss", f"{offset:.3f}"]
-        cmd += ["-re", "-i", source]
-    vf = (f"fps={fps}:start_time=0,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
-          f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p")
-    cmd += ["-map", "0:v:0", "-vf", vf]
-    if encoder == "h264_videotoolbox":
-        cmd += ["-c:v", "h264_videotoolbox", "-realtime", "1", "-allow_sw", "1",
-                "-profile:v", "main", "-bf", "0", "-b:v", CFG.bitrate]
+        cmd += re_flag + ["-i", source]
+    def fit(w, h):
+        return (f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p")
+
+    def video_out(rate, pattern):
+        """Encoder + segment muxer for one video output. Every output gets the
+        same GOP and forced keyframes, so renditions cut at the same frames."""
+        if encoder == "h264_videotoolbox":
+            # live: keep up with the source. Files and VOD links: quality first.
+            out = ["-c:v", "h264_videotoolbox", "-realtime", "1" if live else "0", "-allow_sw", "1",
+                   "-profile:v", "main", "-bf", "0", "-b:v", rate]
+        else:
+            out = ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+                   "-profile:v", "main", "-bf", "0", "-crf", "23",
+                   "-maxrate", rate, "-bufsize", scale_rate(rate, 2),
+                   "-keyint_min", str(fps), "-sc_threshold", "0"]
+        return out + ["-g", str(fps), "-force_key_frames", "expr:gte(t,n_forced*1)",
+                      "-bsf:v", "dump_extra=freq=keyframe,h264_metadata=aud=insert",
+                      "-f", "segment", "-segment_time", "1", "-segment_time_delta", f"{0.5 / fps:.4f}",
+                      "-segment_format", "h264", os.path.join(segdir, pattern)]
+
+    rends = [h for h in (rends or [PRIMARY]) if h in RENDS]
+    if len(rends) < 2:
+        # one rendition only: the session's chosen quality profile
+        vf = (f"fps={fps}:start_time=0,scale={qw}:{qh}:force_original_aspect_ratio=decrease,"
+              f"pad={qw}:{qh}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p")
+        cmd += ["-map", "0:v:0", "-vf", vf]
+        cmd += video_out(qbr, "seg%06d.264")
     else:
-        m = re.match(r"^(\d+(?:\.\d+)?)([kKmM]?)$", CFG.bitrate)
-        buf = f"{float(m.group(1)) * 2:g}{m.group(2)}" if m else CFG.bitrate
-        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
-                "-profile:v", "main", "-bf", "0", "-crf", "23",
-                "-maxrate", CFG.bitrate, "-bufsize", buf,
-                "-keyint_min", str(fps), "-sc_threshold", "0"]
-    cmd += ["-g", str(fps), "-force_key_frames", "expr:gte(t,n_forced*1)",
-            "-bsf:v", "dump_extra=freq=keyframe,h264_metadata=aud=insert",
-            "-f", "segment", "-segment_time", "1", "-segment_time_delta", f"{0.5 / fps:.4f}",
-            "-segment_format", "h264", os.path.join(segdir, "seg%06d.264")]
+        # one decode, one frame-rate conversion, then a branch per rendition
+        graph = f"[0:v:0]fps={fps}:start_time=0,split={len(rends)}" + "".join(f"[s{h}]" for h in rends)
+        for h in rends:
+            graph += f";[s{h}]{fit(RENDS[h][0], RENDS[h][1])}[v{h}]"
+        cmd += ["-filter_complex", graph]
+        for h in rends:
+            cmd += ["-map", f"[v{h}]"]
+            cmd += video_out(scale_rate(CFG.bitrate, RENDS[h][2]),
+                             "seg%06d.264" if h == PRIMARY else f"r{h}_%06d.264")
     if with_audio:
         cmd += ["-map", amap, "-vn", "-af", "aresample=async=1:first_pts=0",
                 "-ar", str(AUDIO_RATE), "-ac", "1", "-c:a", "pcm_s16le",
@@ -614,10 +1117,14 @@ def build_cmd(source, offset, segdir, encoder, with_audio, plan=None):
 class Run:
     """One decode session: one ffmpeg process, its segments and its PCM."""
 
-    def __init__(self, sid, source, offset):
+    def __init__(self, sid, source, offset, quality="720", buffered=False, rends=None):
+        self.rends = session_rends(source, rends)   # heights encoded side by side
         self.sid = sid
         self.source = source
         self.offset = offset
+        self.quality = quality if quality in PROFILES else "720"
+        self.fps = session_fps(source)  # fixed for the whole session: every time
+                                        # derived from a frame count divides by it
         self.cond = threading.Condition()
         self.segdir = tempfile.mkdtemp(prefix="bbseg_")
         self.segs = {}              # index -> (path, first_frame, nframes)
@@ -642,7 +1149,16 @@ class Run:
         self.mjpeg = None
         self._scanner = None
         self.started = time.time()
+        # -- buffer-ahead (see ENC_AHEAD): the encoder runs ahead of the viewer
+        self.buffered = bool(buffered) and session_buffered(source)
+        self.seg_keep = BUF_SEG_KEEP if self.buffered else SEG_KEEP
+        self.akeep = float(BUF_SEG_KEEP + ENC_AHEAD + 5) if self.buffered else AUDIO_KEEP
+        self.max_req = -1           # newest segment a client has asked for
+        self.view = 0.0             # media seconds the viewer has reached (client-reported)
+        self.held = False           # encoder currently paused by the throttle
         threading.Thread(target=self._supervise, daemon=True).start()
+        if self.buffered:
+            threading.Thread(target=self._throttle_loop, daemon=True).start()
 
     # -- lifecycle
     def _supervise(self):
@@ -700,7 +1216,9 @@ class Run:
                 break
             self.encoder, self.has_audio = encoder, with_audio
             errlog = os.path.join(self.segdir, "ffmpeg.log")
-            cmd = build_cmd(self.source, self.offset, self.segdir, encoder, with_audio, plan)
+            live = self.live or (is_url(self.source) and not self.duration) or self.source is None
+            cmd = build_cmd(self.source, self.offset, self.segdir, encoder, with_audio, plan,
+                            self.quality, fps=self.fps, live=live, pace=not self.buffered, rends=self.rends)
             try:
                 with open(errlog, "wb") as ef:
                     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=ef,
@@ -710,6 +1228,7 @@ class Run:
                 break
             with self.cond:
                 self.proc = proc
+                self.held = False
                 self.abuf = bytearray()
                 self.abase = self.atotal = 0
                 self.aeof = False
@@ -794,38 +1313,55 @@ class Run:
                     self.segs[idx] = (path, self.frames, nframes)
                     self.frames += nframes
                     self.latest = max(self.latest, idx)
-                    old = [i for i in self.segs if i < self.latest - SEG_KEEP]
+                    old = [i for i in self.segs if i < self.latest - self.seg_keep]
                     for i in old:
-                        try:
-                            os.unlink(self.segs[i][0])
-                        except OSError:
-                            pass
+                        for h in self.rends:
+                            try:
+                                os.unlink(rend_path(self.segdir, h, i))
+                            except OSError:
+                                pass
                         del self.segs[i]
                     self.cond.notify_all()
             if final or self.stopped:
                 return
             time.sleep(0.05)
 
-    def get_seg(self, idx, wait=0.0):
-        """(bytes, first_frame, nframes) or None. Waits for the next segment."""
+    def get_seg(self, idx, wait=0.0, rend=None):
+        """(bytes, first_frame, nframes) or None. Waits for the next segment.
+        With rend (a height in self.rends) the bytes are that rendition's;
+        frame numbers always come from the primary one, which cuts at the
+        same frames. self.served says which rendition a call returned."""
         with self.cond:
             if wait and idx not in self.segs and self.latest < idx <= self.latest + 2:
                 self.cond.wait_for(lambda: idx in self.segs or self.stopped or self.finished, timeout=wait)
             ent = self.segs.get(idx)
         if not ent:
             return None
+        path, served = ent[0], PRIMARY
+        if rend in self.rends and rend != PRIMARY:
+            alt, nxt = rend_path(self.segdir, rend, idx), rend_path(self.segdir, rend, idx + 1)
+            for _ in range(10):         # complete once ffmpeg has opened the next one
+                if self.exited or os.path.exists(nxt):
+                    break
+                time.sleep(0.05)
+            if (self.exited or os.path.exists(nxt)) and os.path.exists(alt):
+                path, served = alt, rend
         try:
-            with open(ent[0], "rb") as f:
-                return f.read(), ent[1], ent[2]
+            with open(path, "rb") as f:
+                data = f.read()
         except OSError:
             return None
+        if not data and served != PRIMARY:
+            return self.get_seg(idx)
+        threading.current_thread().bb_served = served
+        return data, ent[1], ent[2]
 
     # -- audio
     def _audio_push(self, chunk):
         with self.cond:
             self.abuf += chunk
             self.atotal += len(chunk)
-            excess = (len(self.abuf) - int(AUDIO_KEEP * BPS)) & ~1
+            excess = (len(self.abuf) - int(self.akeep * BPS)) & ~1
             if excess > 65536:
                 del self.abuf[:excess]
                 self.abase += excess
@@ -878,15 +1414,65 @@ class Run:
                 return b"", cursor
             return bytes(self.abuf[cursor - self.abase:lim - self.abase]), lim
 
+    # -- buffer-ahead
+    def _throttle_loop(self):
+        """Pause ffmpeg (SIGSTOP) once it is ENC_AHEAD segments past the newest
+        segment a client has fetched, continue it (SIGCONT) when that lead
+        shrinks. The player's own buffer sits on top of this lead."""
+        while not self.stopped and not self.finished:
+            proc = self.proc
+            if proc is not None and proc.poll() is None:
+                lead = self.latest - self.max_req
+                try:
+                    if not self.held and lead >= ENC_AHEAD:
+                        proc.send_signal(signal.SIGSTOP)
+                        self.held = True
+                    elif self.held and lead <= ENC_RESUME:
+                        proc.send_signal(signal.SIGCONT)
+                        self.held = False
+                except OSError:
+                    pass
+            time.sleep(0.1)
+
+    def note_client(self, idx=None, view=None):
+        """A client asked for segment idx and/or reports its playback time."""
+        with self.cond:
+            if idx is not None and self.max_req < idx <= self.latest + 2:
+                self.max_req = idx
+            if view is not None:
+                self.view = max(0.0, min(view, self.elapsed()))
+
+    def av_audio(self, first, n, wait=4.0):
+        """The PCM that belongs to frames [first, first+n): the same media
+        time span as that video segment, so the player needs no audio delay."""
+        a = int(round(first / self.fps * AUDIO_RATE)) * 2
+        b = int(round((first + n) / self.fps * AUDIO_RATE)) * 2
+        if not self.has_audio:
+            return bytes(b - a)                 # silent source: silence keeps the clock
+        with self.cond:
+            self.cond.wait_for(lambda: self.atotal >= b or self.aeof or self.stopped, timeout=wait)
+            lo, hi = max(a, self.abase), min(b, self.atotal)
+            data = bytes(self.abuf[lo - self.abase:hi - self.abase]) if hi > lo else b""
+        lead = min(b - a, max(0, lo - a))
+        return bytes(lead) + data + bytes(max(0, b - a - lead - len(data)))   # gaps become silence
+
     # -- clock
     def elapsed(self):
-        return max(self.atotal / BPS, self.frames / CFG.fps)
+        return max(self.atotal / BPS, self.frames / self.fps)
 
-    def position(self):
+    def enc_position(self):
+        """How far the encoder has got."""
         p = self.offset + self.elapsed()
         if self.duration:
             p = p % self.duration if CFG.loop else min(p, self.duration)
         return p
+
+    def position(self):
+        """How far the viewer has got. The same thing, unless buffered."""
+        if not self.buffered:
+            return self.enc_position()
+        p = self.offset + min(self.view, self.elapsed())
+        return min(p, self.duration) if self.duration else p
 
 
 class Mjpeg:
@@ -897,14 +1483,15 @@ class Mjpeg:
     def __init__(self, run):
         self.run = run
         self.cond = threading.Condition()
-        self.frames = deque(maxlen=CFG.fps * 6)     # (ts_seconds, jpeg)
+        self.fps = run.fps
+        self.frames = deque(maxlen=self.fps * 6)    # (ts_seconds, jpeg)
         self.ledger = deque()                        # (first_frame, nframes) per fed segment
         self.last_req = time.time()
         self.dead = False
         self.proc = subprocess.Popen(
             ["ffmpeg", "-v", "error", "-nostdin", "-probesize", "32768", "-analyzeduration", "0",
-             "-flags", "low_delay", "-threads", "1", "-f", "h264", "-framerate", str(CFG.fps),
-             "-i", "pipe:0", "-r", str(CFG.fps), "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5",
+             "-flags", "low_delay", "-threads", "1", "-f", "h264", "-framerate", str(self.fps),
+             "-i", "pipe:0", "-r", str(self.fps), "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "5",
              "-threads", "1", "pipe:1"],     # single-threaded: no frame-delay, no reordering
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         threading.Thread(target=self._feed, daemon=True).start()
@@ -968,7 +1555,7 @@ class Mjpeg:
                     while left <= 0 and self.ledger:
                         cur, left = self.ledger.popleft()
                     with self.cond:
-                        self.frames.append((cur / CFG.fps, jpeg))
+                        self.frames.append((cur / self.fps, jpeg))
                         self.cond.notify_all()
                     cur += 1
                     left -= 1
@@ -1000,11 +1587,16 @@ class Controller:
         self.source = None
         self.offset = 0.0
         self.rest_state = "idle"    # state while no ffmpeg is running
+        self.quality = "720"        # current rung of the quality ladder
         self.error = None
         self.duration = None
         self.last_activity = 0.0
         self.hold_until = 0.0
         self.clients = {}
+        self.fps = CFG.fps          # frame rate of the latest session
+        self.want_buffer = False    # the player that started this title asked for buf=1
+        self.want_rends = None      # ... and for these renditions (rends=480,720,1080)
+        self.end_pending = False    # buffered: encoder finished, the viewer has not yet
         self.restarts = deque(maxlen=4)
 
     # -- state
@@ -1021,7 +1613,7 @@ class Controller:
     def position(self):
         run = self.run
         if run and not run.stopped and (run.latest >= 0 or run.atotal):
-            if run.finished and self.rest_state == "ended":
+            if run.finished and self.rest_state == "ended" and not self.end_pending:
                 return 0.0
             return run.position()
         return self.offset
@@ -1049,12 +1641,17 @@ class Controller:
                 "seekable": bool(dur) and self.source is not None and not self.is_live(),
                 "live": self.is_live(),
                 "loop": bool(CFG.loop and self.source is not None and not is_url(self.source)),
-                "fps": CFG.fps, "width": WIDTH, "height": HEIGHT,
+                "fps": run.fps if run else self.fps, "width": PROFILES[self.quality][0], "height": PROFILES[self.quality][1],
+                "quality": self.quality,
                 "seg_latest": run.latest if run else -1,
                 "audio_rate": AUDIO_RATE, "audio_delay": AUDIO_DELAY,
                 "has_audio": run.has_audio if run else None,
+                "account": bool(CFG.cookies or CFG.browser_cookies),
                 "encoder": run.encoder if run else CFG.encoder,
                 "mjpeg": bool(run and run.mjpeg and not run.mjpeg.dead),
+                "rends": run.rends if run else [PRIMARY],
+                "buffered": bool(run and run.buffered),
+                "buf_seg": int(run.view) if run and run.buffered else None,
                 "error": self.error,
             }
 
@@ -1067,10 +1664,18 @@ class Controller:
         self.error = None
         self.rest_state = "idle"
         self.last_activity = time.time()
-        self.run = Run(self.sid, self.source, self.offset)
-        log(f"session {self.sid}: start {public_src(self.source)!r} at {self.offset:.1f}s")
+        self.end_pending = False
+        self.run = Run(self.sid, self.source, self.offset, self.quality, buffered=self.want_buffer, rends=self.want_rends)
+        self.fps = self.run.fps
+        log(f"session {self.sid}: start {public_src(self.source)!r} at {self.offset:.1f}s, {self.fps} fps"
+            + (", buffered" if self.run.buffered else "")
+            + (f", renditions {self.run.rends}" if len(self.run.rends) > 1 else ""))
 
-    def play(self, key, t):
+    @staticmethod
+    def _near_end(pos, dur):
+        return bool(dur) and (pos >= dur - END_SLACK or pos >= dur * END_FRACTION)
+
+    def play(self, key, t, quality=None, buffer=False, rends=None):
         # local files probe in milliseconds (and are cached): know the duration
         # up front so the very first status already says "seekable"
         # Page links are resolved here too (cached afterwards), so /play can
@@ -1081,14 +1686,20 @@ class Controller:
             if plan["live"]:
                 t = 0.0
         else:
-            duration = probe(key)["duration"] if key is not None and not is_url(key) else None
+            # direct URLs are probed here as well: the session's frame rate is
+            # fixed when it starts, so it has to be known by then
+            duration = probe(key)["duration"] if key is not None else None
         with self.lock:
             self._remember()
+            self.want_buffer = bool(buffer)
+            self.want_rends = rends
             if t is None:
                 saved = POS.get(key).get("position", 0.0) if key is not None else 0.0
                 t = max(0.0, saved - RESUME_REWIND) if saved > RESUME_REWIND else 0.0
             self.source = key
             self.offset = 0.0 if key is None else max(0.0, t)
+            if quality in PROFILES:
+                self.quality = quality
             self.duration = duration
             self.hold_until = 0.0
             self.restarts.clear()
@@ -1101,16 +1712,29 @@ class Controller:
             self.offset = run.position()
             self.duration = run.duration or self.duration
             POS.set(self.source, self.offset, run.duration)
+        elif run and not run.stopped and self.end_pending:
+            # buffered: the encoder is done, the viewer was still watching
+            vp = run.position()
+            self.offset = 0.0 if self._near_end(vp, run.duration) else vp
+            POS.set(self.source, self.offset, run.duration)
 
     def stop(self, t=None, reason="stopped"):
         with self.lock:
             self._remember()
+            pend, self.end_pending = self.end_pending, False
             run, self.run = self.run, None
             if run:
                 self.duration = run.duration or self.duration
                 run.stop()
                 log(f"session {run.sid}: {reason} at {self.offset:.1f}s")
-            if t is not None and self.source is not None and self.rest_state != "ended":
+            if pend:
+                # paused or left inside the buffered tail: that is not "finished"
+                if t is not None:
+                    self.offset = 0.0 if self._near_end(t, self.duration) else max(0.0, t)
+                    POS.set(self.source, self.offset, self.duration)
+                if self.offset > 0:
+                    self.rest_state = "idle"
+            elif t is not None and self.source is not None and self.rest_state != "ended":
                 self.offset = max(0.0, t)
                 POS.set(self.source, self.offset, self.duration)
         POS.save()
@@ -1133,27 +1757,50 @@ class Controller:
         with self.lock:
             if run is not self.run or run.stopped:
                 return
-            if run.exit_code == 0:
+            dur = run.duration
+            pos = run.enc_position() if run.latest >= 0 else run.offset     # the encoder's position
+            view = run.position() if run.latest >= 0 else run.offset        # the viewer's (same unless buffered)
+            # ffmpeg also exits 0 when a network source simply stops sending.
+            # It is the end only when the position says so (last 5 s or 2 %),
+            # when no length is known (live), or when a (re)start of a local
+            # file past the real end of its data produced nothing at all.
+            at_end = (not dur or pos >= dur - END_SLACK or pos >= dur * END_FRACTION
+                      or (run.latest < 0 and run.offset > 0 and not is_url(self.source)))
+            if run.exit_code == 0 and at_end:
                 self.rest_state = "ended"
-                self.offset = 0.0
                 self.duration = run.duration
-                POS.set(self.source, 0.0, run.duration)
-                log(f"session {run.sid}: reached the end")
+                if run.buffered and dur and not self._near_end(view, dur):
+                    # everything is encoded, but the viewer still has the buffer to
+                    # watch: the title is finished only when they get there
+                    self.end_pending = True
+                    self.offset = view
+                    POS.set(self.source, view, dur)
+                    log(f"session {run.sid}: encoder reached the end (viewer at {view:.0f}s)")
+                else:
+                    self.offset = 0.0
+                    POS.set(self.source, 0.0, run.duration)
+                    log(f"session {run.sid}: reached the end")
             else:
+                early = run.exit_code == 0
+                why = (f"the source stopped early, at {pos:.0f}s of {dur:.0f}s" if early
+                       else run.error or f"ffmpeg exited with code {run.exit_code}")
                 now = time.time()
                 recent = [x for x in self.restarts if now - x < 60]
                 if run.latest >= 0 and now - run.started > 10 and len(recent) < 3:
                     # died mid-stream (network source dropped?): pick up where it was
                     self.restarts.append(now)
-                    self.offset = run.position()
-                    log(f"session {run.sid}: ffmpeg died ({run.error}); restarting")
+                    self.offset = view
+                    POS.set(self.source, view, dur)     # exact, not the last periodic save
+                    log(f"session {run.sid}: ffmpeg stopped ({why}); restarting")
                     self._start()
                     return
                 self.rest_state = "error"
-                self.error = run.error or f"ffmpeg exited with code {run.exit_code}"
+                self.error = ("The stream stopped before the end. Try again to continue from where it stopped."
+                              if early else why)
                 if run.latest >= 0:
-                    self.offset = run.position()
-                log(f"session {run.sid}: error: {self.error}")
+                    self.offset = view
+                    POS.set(self.source, view, dur)     # keep the resume point
+                log(f"session {run.sid}: error: {why}")
         POS.save()
 
     def housekeeping(self):
@@ -1173,6 +1820,17 @@ class Controller:
             elif run and not run.finished and run.latest >= 0 and now - last_save >= SAVE_EVERY:
                 last_save = now
                 POS.set(self.source, run.position(), run.duration)
+                POS.save()
+            elif run and self.end_pending and now - last_save >= SAVE_EVERY:
+                last_save = now
+                with self.lock:                 # buffered tail: follow the viewer to the end
+                    if run is self.run and self.end_pending:
+                        vp = run.position()
+                        if self._near_end(vp, run.duration):
+                            self.end_pending = False
+                            vp = 0.0
+                        self.offset = vp
+                        POS.set(self.source, vp, run.duration)
                 POS.save()
 
     def mjpeg_for(self, run):
@@ -1237,7 +1895,7 @@ def list_library():
             _probe_in_background(missing)
     links = [{"name": v.get("title") or title_of(k), "src": k, "position": v.get("position", 0.0),
               "duration": v.get("duration"), "live": bool(v.get("live")), "updated": v.get("updated", 0),
-              "host": urlparse(k).hostname or ""} for k, v in POS.links()]
+              "host": urlparse(k).hostname or "", "thumb": v.get("thumb")} for k, v in POS.links()]
     return {"media": bool(CFG.media), "items": items, "links": links,
             "link_support": bool(CFG.ytdlp), "now": CTL.status()}
 
@@ -1353,6 +2011,18 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout, TimeoutError):
             self.close_connection = True
 
+    def do_OPTIONS(self):
+        """CORS preflight for the X-BB-Req header, from --allow-origin origins only."""
+        headers = {}
+        origin = self.headers.get("Origin")
+        if origin and origin in CFG.origins:
+            headers = {"Access-Control-Allow-Methods": "GET", "Access-Control-Allow-Headers": "X-BB-Req",
+                       "Access-Control-Max-Age": "600"}
+        try:
+            self._send(204, headers=headers)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout, TimeoutError):
+            self.close_connection = True
+
     # -- helpers
     def _send(self, code, body=b"", ctype="text/plain; charset=utf-8", headers=None, cache="no-store"):
         """Every response carries Content-Length, so errors never break keep-alive."""
@@ -1385,18 +2055,40 @@ class Handler(BaseHTTPRequestHandler):
         return "text/html" in (self.headers.get("Accept") or "")
 
     def _authed(self, q):
+        """True, False, or None when throttled. While throttled nothing is
+        compared at all, so a guess learns nothing (same rule as /login). A
+        wrong cookie counts as a failed attempt too: the cookie is derived
+        from the token, so it would otherwise be a way to guess unthrottled."""
         if not CFG.token:
             return True
+        if _auth_throttled():
+            return None
+        tried = False
         for part in (self.headers.get("Cookie") or "").split(";"):
             name, _, val = part.strip().partition("=")
-            if name == "bb_auth" and hmac.compare_digest(val.encode(), CFG.cookie.encode()):
-                return True
+            if name == "bb_auth":
+                if hmac.compare_digest(val.encode(), CFG.cookie.encode()):
+                    return True
+                tried = True
         k = q.get("k", [None])[0]
         if k is not None:
             if hmac.compare_digest(k.encode(), CFG.token.encode()):
                 return True
+            tried = True
+        if tried:
             _auth_failed()
         return False
+
+    def _own_request(self, q):
+        """/play and /stop change state, and a cookie alone is sent on any
+        cross-site navigation. They also need proof the request was built on
+        purpose: the X-BB-Req header (a page on another site cannot add a
+        header without a CORS preflight, which only --allow-origin origins
+        pass) or the token itself in the URL."""
+        if self.headers.get("X-BB-Req") == "1":
+            return True
+        k = q.get("k", [None])[0]
+        return bool(CFG.token and k is not None and hmac.compare_digest(k.encode(), CFG.token.encode()))
 
     def _state_headers(self, run):
         return {"X-Session": str(CTL.sid), "X-Seg-Latest": str(run.latest if run else -1),
@@ -1417,9 +2109,10 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(parsed.query)
         if path == "/login":
             return self._login(q)
-        if not self._authed(q):
-            if _auth_throttled():
-                return self._send(429, "too many attempts, wait a minute")
+        ok = self._authed(q)
+        if ok is None:
+            return self._send(429, "too many attempts, wait a minute")
+        if not ok:
             if self._wants_html():
                 return self._send(401, LOGIN_PAGE.replace("__MSG__", "Enter the access token to continue."),
                                   "text/html; charset=utf-8")
@@ -1432,9 +2125,18 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/frame.jpg":
             self._frame_jpg(q, cid)
         elif path == "/status.json":
+            if "alive" in q:        # a buffered player fetches nothing while its buffer is full
+                run = CTL.touch(cid, autostart=False)
+                if run and _qint(q, "s") == run.sid:
+                    run.note_client(view=_qfloat(q, "p"))
             self._json(200, CTL.status())
+        elif path in ("/play", "/stop") and not self._own_request(q):
+            self._json(403, {"error": "This request needs the X-BB-Req: 1 header (or k=TOKEN).",
+                             "code": "need_header"})
         elif path == "/play":
             self._play(q, cid)
+        elif path == "/send":
+            self._send_to_truck(q)
         elif path == "/stop":
             self._stop(q)
         elif path == "/api/library":
@@ -1442,6 +2144,28 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/ytsearch":
             try:
                 self._json(200, search_response(q.get("q", [""])[0]))
+            except SourceError as e:
+                self._json(e.code, e.as_json())
+        elif path == "/api/ytfeed":
+            try:
+                self._json(200, feed_response(q.get("feed", [""])[0]))
+            except SourceError as e:
+                self._json(e.code, e.as_json())
+        elif path == "/api/ytchannels":
+            try:
+                self._json(200, channels_response(q.get("q", [""])[0]))
+            except SourceError as e:
+                self._json(e.code, e.as_json())
+        elif path == "/api/ytchannel":
+            try:
+                self._json(200, channel_response(q.get("c", [""])[0], q.get("tab", ["videos"])[0]))
+            except SourceError as e:
+                self._json(e.code, e.as_json())
+        elif path == "/api/twitch":
+            try:
+                # the player sends its viewer id as c= on every request, so it names
+                # the channel with channel=; a direct call may use c=
+                self._json(200, twitch_response((q.get("channel") or q.get("c") or [""])[0]))
             except SourceError as e:
                 self._json(e.code, e.as_json())
         elif path == "/thumb":
@@ -1462,7 +2186,7 @@ class Handler(BaseHTTPRequestHandler):
                 f"position: {s['position']}\nduration: {s['duration']}\n"
                 f"decoding: {'on' if s['decoding'] else 'idle (starts when a viewer connects)'}\n"
                 f"viewers: {s['viewers']}\nencoder: {s['encoder']}\n"
-                "endpoints: /player /status.json /play /stop /api/library /api/ytsearch /thumb /seg /frame.jpg /frames /audio /login\n"))
+                "endpoints: /player /status.json /play /stop /api/library /api/ytsearch /api/ytfeed /api/ytchannels /api/ytchannel /api/twitch /thumb /seg /frame.jpg /frames /audio /login\n"))
         else:
             self._send(404, "not found")
 
@@ -1499,11 +2223,38 @@ class Handler(BaseHTTPRequestHandler):
         t = _qfloat(q, "t")
         try:
             key = resolve_source(q["src"][0].strip()) if "src" in q else CTL.source
-            CTL.play(key, t)
+            rends = [int(x) for x in q.get("rends", [""])[0].split(",") if x.isdigit() and int(x) in RENDS]
+            CTL.play(key, t, q.get("quality", [None])[0], buffer=q.get("buf", [""])[0] == "1", rends=rends or None)
         except SourceError as e:
             return self._json(e.code, e.as_json())
         CTL.touch(cid, autostart=False)
         self._json(200, CTL.status())
+
+    def _send_to_truck(self, q):
+        """The phone's "Send to Truck" shortcut: one URL carrying the token.
+        The token appears in no page; it lives only inside the shortcut on
+        the owner's phone. Play starts in the background (a link can take a
+        few seconds to resolve) and any screen watching the session follows."""
+        k = q.get("k", [None])[0]
+        if not CFG.token or not k or not hmac.compare_digest(k, CFG.token):
+            return self._send(401, "bad token\n")
+        src = (q.get("src", [""])[0] or "").strip()
+        if not src:
+            return self._send(400, "missing src\n")
+
+        def go():
+            try:
+                CTL.play(resolve_source(src), _qfloat(q, "t"))
+                log(f"send-to-truck: playing {src!r}")
+            except SourceError as e:
+                log(f"send-to-truck refused {src!r}: {e}")
+            except Exception as e:      # never take the handler thread down
+                log(f"send-to-truck failed {src!r}: {e}")
+
+        threading.Thread(target=go, daemon=True).start()
+        self._send(200, "<!doctype html><title>Sent</title>"
+                        "<p style=\"font:20px sans-serif\">Sent to the truck.</p>",
+                   "text/html; charset=utf-8")
 
     def _stop(self, q):
         t = _qfloat(q, "t")
@@ -1533,15 +2284,22 @@ class Handler(BaseHTTPRequestHandler):
         run = CTL.touch(cid)
         if self._stale(q):
             return
-        got = run.get_seg(idx, wait=2.0) if run else None
+        if run:
+            run.note_client(idx, _qfloat(q, "p"))
+        got = run.get_seg(idx, wait=2.0, rend=_qint(q, "q")) if run else None
         if run and run.stopped:
             return self._send(409, "stale session", headers=self._state_headers(CTL.run))
         headers = self._state_headers(run)
         if got is None:
             return self._send(404, "no such segment (yet)", headers=headers)
         data, first, n = got
-        headers["X-Seg-Start"] = f"{first / CFG.fps:.6f}"
+        headers["X-Seg-Start"] = f"{first / run.fps:.6f}"
         headers["X-Seg-Frames"] = str(n)
+        headers["X-Seg-Rend"] = str(getattr(threading.current_thread(), "bb_served", PRIMARY))
+        if "av" in q and run.buffered:
+            # buffered sessions: this segment's audio rides along, after the video bytes
+            headers["X-Seg-Video"] = str(len(data))
+            return self._send(200, data + run.av_audio(first, n), "application/octet-stream", headers)
         self._send(200, data, "video/h264", headers)
 
     def _audio(self, q, cid):
@@ -1650,7 +2408,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                                  + str(len(frame[1])).encode() + b"\r\n\r\n" + frame[1] + b"\r\n")
                 self.wfile.flush()
-            time.sleep(0.5 / CFG.fps)
+            time.sleep(0.5 / run.fps)
 
 
 class Server(ThreadingHTTPServer):
@@ -1669,15 +2427,26 @@ def main():
     ap.add_argument("source", nargs="?", default=None,
                     help="video file path or URL to start with (default: generated test pattern)")
     ap.add_argument("--port", type=int, default=8377)
-    ap.add_argument("--fps", type=int, default=24)
+    ap.add_argument("--fps", type=int, default=24,
+                    help="frame rate of the test pattern, and of sources whose own rate is unknown "
+                         "(default 24). Files and links play at their own rate, at most 30")
     ap.add_argument("--token", default=None,
                     help="shared access token; /login?k=TOKEN sets the cookie. Omit for no auth.")
+    ap.add_argument("--token-file", default=None,
+                    help="read the access token from this file instead of the command line "
+                         "(keeps it out of process lists and service configs)")
     ap.add_argument("--media", default=None, metavar="DIR", help="folder of video files shown in the library")
+    ap.add_argument("--cookies", default=None, metavar="FILE",
+                    help="YouTube cookies file for account feeds (default: youtube-cookies.txt next to this script)")
+    ap.add_argument("--cookies-browser", default=None, metavar="NAME",
+                    help="read the owner's YouTube login from this browser profile instead (e.g. chrome)")
     ap.add_argument("--bind", default="127.0.0.1",
                     help="address to listen on (default 127.0.0.1, which is what Tailscale Funnel proxies to; "
                          "use 0.0.0.0 to open it to the LAN)")
     ap.add_argument("--bitrate", default="4M", help="video bitrate cap (default 4M)")
     ap.add_argument("--loop", action="store_true", help="loop file sources forever (v2 behaviour)")
+    ap.add_argument("--no-buffer", action="store_true",
+                    help="never run buffer-ahead sessions, even when the player asks (buf=1)")
     ap.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN",
                     help="allow a player page hosted on another origin (exact origin, repeatable)")
     args = ap.parse_args()
@@ -1688,12 +2457,20 @@ def main():
     CFG.fps = args.fps
     CFG.bitrate = args.bitrate
     CFG.loop = args.loop
+    CFG.buffer = not args.no_buffer
     CFG.origins = tuple(o.rstrip("/") for o in args.allow_origin)
-    if args.token is not None:
-        if not args.token:
-            sys.exit("--token must not be empty")
-        CFG.token = args.token
-        CFG.cookie = hmac.new(args.token.encode(), b"bb_auth cookie v3", hashlib.sha256).hexdigest()
+    token = args.token
+    if token is None and args.token_file:
+        try:
+            with open(args.token_file) as f:
+                token = f.read().strip()
+        except OSError as e:
+            sys.exit(f"cannot read --token-file: {e}")
+    if token is not None:
+        if not token:
+            sys.exit("the access token must not be empty")
+        CFG.token = token
+        CFG.cookie = hmac.new(token.encode(), b"bb_auth cookie v3", hashlib.sha256).hexdigest()
     if args.media:
         CFG.media = os.path.realpath(args.media)
         if not os.path.isdir(CFG.media):
@@ -1705,8 +2482,21 @@ def main():
             CFG.default_source = os.path.realpath(args.source)
             if not os.path.isfile(CFG.default_source):
                 sys.exit(f"source not found: {args.source}")
+    # Static ffmpeg builds ship no CA store, so every HTTPS input dies with
+    # "certificate verify failed". Point OpenSSL at the system bundle; all
+    # ffmpeg/yt-dlp subprocesses inherit this environment.
+    if not os.environ.get("SSL_CERT_FILE"):
+        for ca in ("/etc/ssl/cert.pem", "/etc/pki/tls/certs/ca-bundle.crt",
+                   "/etc/ssl/certs/ca-certificates.crt"):
+            if os.path.isfile(ca):
+                os.environ["SSL_CERT_FILE"] = ca
+                break
     CFG.encoder = detect_encoder()
     CFG.ytdlp = find_tool("yt-dlp", "yt-dlp_macos")
+    cookies = args.cookies or os.path.join(HERE, "youtube-cookies.txt")
+    if cookies and os.path.isfile(cookies) and os.path.getsize(cookies) > 0:
+        CFG.cookies = cookies
+    CFG.browser_cookies = args.cookies_browser or None
     try:
         h = subprocess.run(["ffmpeg", "-hide_banner", "-h", "demuxer=hls"], stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, timeout=15).stdout
@@ -1720,7 +2510,10 @@ def main():
     threading.Thread(target=CTL.housekeeping, daemon=True).start()
     atexit.register(CTL.shutdown)
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
-    server = Server((args.bind, args.port), Handler)
+    try:
+        server = Server((args.bind, args.port), Handler)
+    except OSError:
+        sys.exit(f"port {args.port} is already in use: the stream server is probably already running")
     log(f"stream server v3 on {args.bind}:{args.port}  source: {public_src(CTL.source)}  "
         f"encoder: {CFG.encoder}  auth: {'token' if CFG.token else 'none'}  "
         f"media: {CFG.media or '-'}  (decoding starts on first viewer)")
@@ -1734,6 +2527,15 @@ def main():
     else:
         log("yt-dlp: NOT found on PATH or next to this script; page links are disabled "
             "(library titles and direct video URLs still work)")
+    if CFG.cookies:
+        log("account feeds: ON (owner's YouTube cookies file found); "
+            "home, subscriptions, history, watch later and liked are enabled")
+    elif CFG.browser_cookies:
+        log(f"account feeds: ON (reading the owner's YouTube login from the {CFG.browser_cookies} profile); "
+            "home, subscriptions, history, watch later and liked are enabled")
+    else:
+        log("account feeds: off (no cookies file or browser login configured); "
+            "search and public videos only")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
